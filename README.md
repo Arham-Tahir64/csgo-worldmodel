@@ -1,0 +1,63 @@
+# CS2 world-model data
+
+The pinned Dust II Tiny release provides synchronized RGB, controls and game state. The local importer uses its official match splits and treats each POV independently. The public data is available under CC BY-NC 4.0 subject to the dataset publisher's stated terms. [Dataset and attribution](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset)
+
+## Load training examples
+
+| Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |
+|---|---:|---:|---:|---:|---:|
+| Train | 3 | 550 | 287,980 | 281,134 | 195,901 |
+| Validation | 1 | 90 | 35,457 | 34,350 | 20,674 |
+| Test | 1 | 90 | 36,180 | 35,118 | 21,051 |
+
+These counts use four context frames. Adjacent windows overlap, and each held-out split covers one match. Budget about 53 GB for base shards, resized RGB, latents and VAE weights, plus space for the Python environments and temporary downloads.
+
+```python
+from torch.utils.data import DataLoader
+from cs2_data import CS2Windows
+
+dataset = CS2Windows("train")
+batch = next(iter(DataLoader(dataset, batch_size=4, shuffle=True)))
+context, target = batch["context"], batch["target"][:, 0]
+next_delta = batch["delta"][:, -1]  # yaw, pitch in degrees
+```
+
+Each example has four context frames, one target, and four action intervals by default. Edge zero connects frames zero and one. Use `horizon=8`, `40`, or `160` for one-, five-, or twenty-second rollouts. Valid windows stay inside one live POV with continuous timestamps. The split names are `train`, `val`, and `test`.
+
+| Field | Shape per example, with C context frames and H targets |
+|---|---|
+| context, target | [C, 4, 16, 28] and [H, 4, 16, 28] scaled FP16 VAE latents |
+| delta | [C+H−1, 2] summed outgoing yaw and pitch deltas |
+| buttons | [C+H−1, 12] binary flags in source bit order, present anywhere in that interval |
+| weapon | [C+H−1] last nonzero selection event, zero when none occurred. IDs are source weapon IDs |
+| pose | [C+H, 5] X, Y, Z, yaw, pitch from recorded states |
+| tick, frame, key | Original replay ticks, source video frame indices, and official clip key |
+
+`representation="rgb"` returns uint8 RGB frames in [time, 128, 224, 3] order. Each 8 fps interval covers source rows i through i+3 and ends at frame i+4. Angle differences wrap at 180 degrees. The last observed weapon selection is distinct from the currently equipped weapon.
+
+`cs2_data.BUTTON_NAMES` gives the column order for the twelve button flags. [Upstream action schema](https://github.com/AnirudhhRamesh/CounterStrike-Dataset/blob/6449f9a14e8d6e11b8d85ea248de5b39c38f81b8/src/CounterStrike/dataset/labels/actions_states.py)
+
+## Rebuild locally
+
+The data tools run in the project-local Python 3.14 environment. Run these commands from the repository root.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-data.txt
+.\.venv\Scripts\python fetch_data.py --verify
+.\.venv\Scripts\python prepare_data.py
+.\.venv\Scripts\python audit_data.py
+```
+
+For CUDA encoding, the local `.vae-venv` uses Python 3.11 and inherits the installed CUDA PyTorch 2.7.0 environment. To recreate it, use a CUDA-enabled Python with PyTorch and NumPy installed.
+
+```powershell
+python -m venv --system-site-packages .vae-venv
+.\.vae-venv\Scripts\python -m pip install diffusers==0.35.2 safetensors
+.\.vae-venv\Scripts\python encode_data.py
+.\.venv\Scripts\python audit_data.py --latent
+```
+
+The fetcher downloads 16 base tar files and manifests. Audio travels with the base shards. Optional masks and depth are separate releases of media. The preparation script decodes every fourth video frame, area-resizes it, checks the decoded length, and publishes each completed clip atomically. Rerunning either cache stage reuses completed clips. The encoder saves the posterior mean multiplied by 0.18215. Divide by that factor before decoding. [Frozen VAE checkpoint](https://huggingface.co/stabilityai/sd-vae-ft-mse)
+
+Raw shards, revision-specific caches, and weights live under `data/`. The local audit writes split counts, window counts, angle residuals and an annotated replay to `data/audit/`. All large artifacts are excluded from Git.
