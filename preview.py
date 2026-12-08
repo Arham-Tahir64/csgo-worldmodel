@@ -11,11 +11,42 @@ from cs2_data import CS2Windows, ROOT, VAE_REVISION
 from train import forward_batch
 from world_model import LatentPredictor
 from motion_model import MotionPredictor
+from dreamer import DreamerWorldModel
+
+
+@torch.inference_mode()
+def dreamer_preview(path, saved):
+    model = DreamerWorldModel().cuda().eval()
+    model.load_state_dict(saved["model"])
+    dataset = CS2Windows("val", horizon=8)
+    sample = dataset[len(dataset) // 2]
+    batch = default_collate([sample])
+    actions = model.actions(*(batch[k].cuda() for k in ("delta", "buttons", "weapon")))
+    imagined = model.imagine(batch["context"].cuda().float(), actions)[0]
+    vae = AutoencoderKL.from_pretrained(ROOT / "vae" / VAE_REVISION, use_safetensors=True,
+                                        low_cpu_mem_usage=False).cuda().half().eval()
+    latents = torch.cat((batch["context"][0, -1:].cuda(), imagined, batch["target"][0].cuda()))
+    decoded = vae.decode(latents.half() / vae.config.scaling_factor).sample
+    pixels = ((decoded.float().clamp(-1, 1) + 1) * 127.5).byte().permute(0, 2, 3, 1).cpu().numpy()
+    panels = []
+    for i in range(8):
+        canvas = Image.new("RGB", (672, 152), "#181818")
+        draw = ImageDraw.Draw(canvas)
+        for j, (title, frame) in enumerate([("Last observed", pixels[0]),
+                (f"Imagined +{125*(i+1)} ms", pixels[1+i]), ("Decoded recorded target", pixels[9+i])]):
+            draw.text((224*j+5, 5), title, fill="white")
+            canvas.paste(Image.fromarray(frame), (224*j, 24))
+        panels.append(canvas)
+    output = path.with_name(f"{path.stem}-step-{saved['step']}-rollout.gif")
+    panels[0].save(output, save_all=True, append_images=panels[1:], duration=125, loop=0)
+    print(output.resolve())
 
 
 @torch.inference_mode()
 def preview(path):
     saved = torch.load(path, map_location="cpu", weights_only=True)
+    if saved.get("model_kind") == "dreamer":
+        return dreamer_preview(path, saved)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()
     model.load_state_dict(saved["model"])

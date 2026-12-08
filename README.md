@@ -4,6 +4,22 @@ The pinned Dust II Tiny release provides synchronized RGB, controls and game sta
 
 ## Load training examples
 
+### Train the Dreamer-style world model
+
+The recurrent state-space model observes four cached VAE latents, then imagines eight steps (one second) using only the recorded actions. A GRU carries a 384-value memory and a categorical state has 16 groups of 16 classes. A decoder maps this state to a full latent frame. The frozen VAE renders it for inspection. All image information passes through the recurrent model's state.
+
+Training uses 12-frame sequences with posterior reconstruction and balanced prior/posterior KL losses. Validation initializes the state with the first four frames and evaluates all eight open-loop predictions against held-out frames. Previews use the most probable category in each group for repeatable comparisons. This implements the predictive world-model component of Dreamer for offline gameplay. [DreamerV3](https://danijar.com/dreamer3)
+
+```powershell
+.\.vae-venv\Scripts\python train.py --model dreamer --steps 1000
+.\.vae-venv\Scripts\python train.py --model dreamer --resume --steps 10000
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/dreamer.pt
+```
+
+The preview GIF shows the final observation, imagined future and decoded reference at each time step. Dreamer weights are stored in `data/checkpoints/dreamer.pt`.
+
+### Dataset sizes
+
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |
 |---|---:|---:|---:|---:|---:|
 | Train | 3 | 550 | 287,980 | 281,134 | 195,901 |
