@@ -1,0 +1,63 @@
+"""Render held-out next-frame predictions from a saved training checkpoint."""
+import argparse
+from pathlib import Path
+
+import torch
+from diffusers import AutoencoderKL
+from PIL import Image, ImageDraw
+from torch.utils.data import default_collate
+
+from cs2_data import CS2Windows, ROOT, VAE_REVISION
+from train import forward_batch
+from world_model import LatentPredictor
+from motion_model import MotionPredictor
+
+
+@torch.inference_mode()
+def preview(path):
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    motion = saved.get("model_kind") == "motion"
+    model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()
+    model.load_state_dict(saved["model"])
+    rgb = CS2Windows("val", representation="rgb")
+    dataset = rgb if motion else CS2Windows("val")
+    # Select by recorded input alone so checkpoint comparisons use the same scenes.
+    rows = []
+    for low, high in [(0, 1), (5, 15), (20, 45)]:
+        for i in range(0, len(dataset), 37):
+            sample = dataset[i]
+            if low <= abs(sample["delta"][-1, 0]) < high:
+                rows.append((sample, rgb[i]))
+                break
+    batch = default_collate([sample for sample, _ in rows])
+    pred, target, previous = forward_batch(model, batch)
+    images = torch.cat([previous, pred, target])
+    if not motion:
+        vae = AutoencoderKL.from_pretrained(ROOT / "vae" / VAE_REVISION, use_safetensors=True,
+                                            low_cpu_mem_usage=False).cuda().half().eval()
+        images = (vae.decode(images.half() / vae.config.scaling_factor).sample.float() + 1) / 2
+    pixels = (images.clamp(0, 1) * 255).round().byte().permute(0, 2, 3, 1).cpu().numpy()
+    previous_px, predicted_px, target_px = pixels.reshape(3, len(rows), 128, 224, 3)
+    labels = ["Previous frame", "Motion prediction (+125 ms)", "Recorded next frame"] if motion else [
+        "Decoded previous frame", "Model prediction (+125 ms)", "Decoded target", "Recorded next frame"]
+    canvas = Image.new("RGB", (224 * len(labels), 24 + 150 * len(rows)), "#181818")
+    draw = ImageDraw.Draw(canvas)
+    for col, label in enumerate(labels):
+        draw.text((col * 224 + 5, 5), label, fill="white")
+    for row, (sample, frames) in enumerate(rows):
+        y = 24 + row * 150
+        panels = [previous_px[row], predicted_px[row]]
+        if not motion:
+            panels.append(target_px[row])
+        for col, frame in enumerate([*panels, frames["target"][0]]):
+            canvas.paste(Image.fromarray(frame), (col * 224, y))
+        draw.text((5, y + 130), f"{sample['key']}  |  tick {sample['tick'][-1]}  |  yaw {sample['delta'][-1,0]:+.1f} deg", fill="white")
+    output = path.with_name(f"{path.stem}-step-{saved['step']}-comparison.png")
+    canvas.save(output)
+    print(output.resolve())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", type=Path, default=Path("data/checkpoints/baseline.pt"))
+    preview(parser.parse_args().checkpoint)

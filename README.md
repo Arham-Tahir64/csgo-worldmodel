@@ -37,6 +37,27 @@ Each example has four context frames, one target, and four action intervals by d
 
 `cs2_data.BUTTON_NAMES` gives the column order for the twelve button flags. [Upstream action schema](https://github.com/AnirudhhRamesh/CounterStrike-Dataset/blob/6449f9a14e8d6e11b8d85ea248de5b39c38f81b8/src/CounterStrike/dataset/labels/actions_states.py)
 
+## One-step predictor
+
+`world_model.LatentPredictor` stacks four ordered latent frames into 16 channels. The next action scales and shifts features in convolutional blocks at two resolutions. A skip connection preserves fine detail. The output head begins at zero, so the initial prediction exactly copies the latest frame.
+
+```python
+import torch
+from world_model import LatentPredictor
+
+model = LatentPredictor().cuda()
+optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+# Use the batch from CS2Windows above. Edge 3 connects the last context to target 0.
+pred = model(batch["context"].cuda(), batch["delta"][:, 3].cuda(),
+             batch["buttons"][:, 3].cuda(), batch["weapon"][:, 3].cuda())
+loss = torch.nn.functional.smooth_l1_loss(pred, batch["target"][:, 0].cuda().float())
+optimizer.zero_grad(set_to_none=True)
+loss.backward()
+optimizer.step()
+```
+
+For an eight-step rollout, append each predicted latent to the four-frame window, drop the oldest frame, and advance the action index by one. Compare against copying the most recent frame on held-out turning clips.
+
 ## Rebuild locally
 
 The data tools run in the project-local Python 3.14 environment. Run these commands from the repository root.
