@@ -12,11 +12,12 @@ from train import forward_batch
 from world_model import LatentPredictor
 from motion_model import MotionPredictor
 from dreamer import DreamerWorldModel
+from spatial_dreamer import SpatialDreamer
 
 
 @torch.inference_mode()
 def dreamer_preview(path, saved):
-    model = DreamerWorldModel().cuda().eval()
+    model = (SpatialDreamer() if saved["model_kind"] == "spatial" else DreamerWorldModel()).cuda().eval()
     model.load_state_dict(saved["model"])
     dataset = CS2Windows("val", horizon=8)
     sample = dataset[len(dataset) // 2]
@@ -45,7 +46,7 @@ def dreamer_preview(path, saved):
 @torch.inference_mode()
 def preview(path):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") == "dreamer":
+    if saved.get("model_kind") in ("dreamer", "spatial"):
         return dreamer_preview(path, saved)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()
