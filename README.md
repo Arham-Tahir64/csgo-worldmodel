@@ -18,6 +18,21 @@ Training uses 12-frame sequences with posterior reconstruction and balanced prio
 
 The preview GIF shows the final observation, imagined future and decoded reference at each time step. Dreamer weights are stored in `data/checkpoints/dreamer.pt`.
 
+### Experimental diffusion decoder
+
+The small decoder trains separately on top of a frozen spatial Dreamer checkpoint. For each eight-step rollout it estimates the residual between Dreamer's coarse latent and the recorded latent at each step. The optional reference input contains the fourth observed latent and the cumulative turn to that step. The model generates each residual independently. Its only temporal memory comes from Dreamer.
+
+Run these commands from the repository root with the cached latents, CUDA PyTorch environment and `data/checkpoints/spatial-detail.pt` available. Pass `--base` for another spatial checkpoint. The new checkpoint contains a snapshot of the frozen world model and the decoder's moving-average weights.
+
+```powershell
+.\.vae-venv\Scripts\python diffusion_decoder.py --steps 2000
+.\.vae-venv\Scripts\python diffusion_decoder.py --reference --checkpoint data/checkpoints/diffusion-ref.pt --steps 2000
+.\.vae-venv\Scripts\python evaluate_diffusion.py --checkpoint data/checkpoints/diffusion-ref.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/diffusion-ref.pt --strength 1 --seed 17
+```
+
+Use `--resume --steps 4000` on the training command to extend the selected checkpoint to 4,000 total updates. Evaluation compares Dreamer, 50% and 75% latent corrections, and the full eight-step diffusion sampler. It averages two noise seeds over 64 fixed validation windows at 125 ms and one second. Results and image grids go to `data/audit/spatial-dreamer/`. Preview GIFs appear next to the checkpoint. Inspect both edge alignment and pixel error because extra texture can increase edge strength even when it appears in the wrong place.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

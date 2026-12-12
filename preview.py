@@ -1,4 +1,4 @@
-"""Render held-out next-frame predictions from a saved training checkpoint."""
+"""Render held-out frame predictions from a saved training checkpoint."""
 import argparse
 from pathlib import Path
 
@@ -16,38 +16,52 @@ from spatial_dreamer import SpatialDreamer
 
 
 @torch.inference_mode()
-def dreamer_preview(path, saved):
-    model = (SpatialDreamer() if saved["model_kind"] == "spatial" else DreamerWorldModel()).cuda().eval()
-    model.load_state_dict(saved["model"])
+def dreamer_preview(path, saved, strength, seed):
     dataset = CS2Windows("val", horizon=8)
     sample = dataset[len(dataset) // 2]
     batch = default_collate([sample])
-    actions = model.actions(*(batch[k].cuda() for k in ("delta", "buttons", "weapon")))
-    imagined = model.imagine(batch["context"].cuda().float(), actions)[0]
+    diffusion = saved["model_kind"] == "diffusion"
+    if diffusion:
+        from diffusion_decoder import DiffusionDecoder, condition_batch, frozen_dreamer
+        decoder = DiffusionDecoder(saved.get("reference", False)).cuda().eval()
+        decoder.load_state_dict(saved["ema"])
+        base, state, horizon, ref = condition_batch(frozen_dreamer(saved["world"]), batch)
+        rng = torch.Generator(device="cuda").manual_seed(seed)
+        noise = torch.randn(base.shape, device=base.device, generator=rng)
+        imagined = torch.lerp(base, decoder.sample(base, state, horizon, ref, noise), strength)
+    else:
+        model = (SpatialDreamer() if saved["model_kind"] == "spatial" else DreamerWorldModel()).cuda().eval()
+        model.load_state_dict(saved["model"])
+        actions = model.actions(*(batch[k].cuda() for k in ("delta", "buttons", "weapon")))
+        imagined = model.imagine(batch["context"].cuda().float(), actions)[0]
     vae = AutoencoderKL.from_pretrained(ROOT / "vae" / VAE_REVISION, use_safetensors=True,
                                         low_cpu_mem_usage=False).cuda().half().eval()
-    latents = torch.cat((batch["context"][0, -1:].cuda(), imagined, batch["target"][0].cuda()))
+    reference = base if diffusion else batch["context"][0, -1:].cuda()
+    latents = torch.cat((reference, imagined, batch["target"][0].cuda()))
     decoded = vae.decode(latents.half() / vae.config.scaling_factor).sample
     pixels = ((decoded.float().clamp(-1, 1) + 1) * 127.5).byte().permute(0, 2, 3, 1).cpu().numpy()
     panels = []
     for i in range(8):
         canvas = Image.new("RGB", (672, 152), "#181818")
         draw = ImageDraw.Draw(canvas)
-        for j, (title, frame) in enumerate([("Last observed", pixels[0]),
-                (f"Imagined +{125*(i+1)} ms", pixels[1+i]), ("Decoded recorded target", pixels[9+i])]):
+        left = ("Dreamer", pixels[i]) if diffusion else ("Last observed", pixels[0])
+        method = "Diffusion" if diffusion else "Imagined"
+        for j, (title, frame) in enumerate([left,
+                (f"{method} +{125*(i+1)} ms", pixels[len(reference)+i]), ("Decoded recorded target", pixels[-8+i])]):
             draw.text((224*j+5, 5), title, fill="white")
             canvas.paste(Image.fromarray(frame), (224*j, 24))
         panels.append(canvas)
-    output = path.with_name(f"{path.stem}-step-{saved['step']}-rollout.gif")
+    suffix = f"-{strength:g}-seed{seed}" if diffusion else ""
+    output = path.with_name(f"{path.stem}-step-{saved['step']}{suffix}-rollout.gif")
     panels[0].save(output, save_all=True, append_images=panels[1:], duration=125, loop=0)
     print(output.resolve())
 
 
 @torch.inference_mode()
-def preview(path):
+def preview(path, strength=.75, seed=17):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") in ("dreamer", "spatial"):
-        return dreamer_preview(path, saved)
+    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion"):
+        return dreamer_preview(path, saved, strength, seed)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()
     model.load_state_dict(saved["model"])
@@ -92,4 +106,9 @@ def preview(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, default=Path("data/checkpoints/baseline.pt"))
-    preview(parser.parse_args().checkpoint)
+    parser.add_argument("--strength", type=float, default=.75, help="Fraction of the diffusion correction")
+    parser.add_argument("--seed", type=int, default=17, help="Initial diffusion noise seed")
+    args = parser.parse_args()
+    if not 0 <= args.strength <= 1:
+        parser.error("Choose a strength between zero and one")
+    preview(args.checkpoint, args.strength, args.seed)

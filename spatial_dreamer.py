@@ -78,12 +78,15 @@ class SpatialDreamer(nn.Module):
                 loss = loss + detail_weight * F.l1_loss(contrast(future), contrast(target))
         return loss
 
-    def imagine(self, context, actions):
+    def imagine_states(self, context, actions):
         _, _, _, h, z = self.observe(context, actions[:, :context.size(1)-1], sample=False)
         states = []
         for action in actions[:, context.size(1)-1:].unbind(1):
             h = self.advance(h, z, action)
             z = self.code(self.probabilities(self.prior(h)), sample=False)
             states.append(torch.cat((h, z), 1))
-        states = torch.stack(states, 1)
+        return torch.stack(states, 1)
+
+    def imagine(self, context, actions):
+        states = self.imagine_states(context, actions)
         return self.decoder(states.flatten(0, 1)).unflatten(0, states.shape[:2])
