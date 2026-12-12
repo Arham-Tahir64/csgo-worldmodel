@@ -18,10 +18,19 @@ from spatial_dreamer import SpatialDreamer
 @torch.inference_mode()
 def dreamer_preview(path, saved, strength, seed):
     dataset = CS2Windows("val", horizon=8)
-    sample = dataset[len(dataset) // 2]
+    video = saved["model_kind"] == "video"
+    sample = dataset.window(len(dataset) // 2, extra_context=4 if video else 0)
     batch = default_collate([sample])
     diffusion = saved["model_kind"] == "diffusion"
-    if diffusion:
+    if video:
+        from video_model import VideoModel
+        model = VideoModel(saved).eval()
+        rng = torch.Generator(device="cuda").manual_seed(seed)
+        noise = torch.randn(batch["target"][0].shape, device="cuda", generator=rng)
+        base = model.baseline(batch, noise, strength)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            imagined = model.sample(batch, noise, strength)
+    elif diffusion:
         from diffusion_decoder import DiffusionDecoder, condition_batch, frozen_dreamer
         decoder = DiffusionDecoder(saved.get("reference", False)).cuda().eval()
         decoder.load_state_dict(saved["ema"])
@@ -36,7 +45,7 @@ def dreamer_preview(path, saved, strength, seed):
         imagined = model.imagine(batch["context"].cuda().float(), actions)[0]
     vae = AutoencoderKL.from_pretrained(ROOT / "vae" / VAE_REVISION, use_safetensors=True,
                                         low_cpu_mem_usage=False).cuda().half().eval()
-    reference = base if diffusion else batch["context"][0, -1:].cuda()
+    reference = base if diffusion or video else batch["context"][0, -1:].cuda()
     latents = torch.cat((reference, imagined, batch["target"][0].cuda()))
     decoded = vae.decode(latents.half() / vae.config.scaling_factor).sample
     pixels = ((decoded.float().clamp(-1, 1) + 1) * 127.5).byte().permute(0, 2, 3, 1).cpu().numpy()
@@ -46,12 +55,14 @@ def dreamer_preview(path, saved, strength, seed):
         draw = ImageDraw.Draw(canvas)
         left = ("Dreamer", pixels[i]) if diffusion else ("Last observed", pixels[0])
         method = "Diffusion" if diffusion else "Imagined"
+        if video:
+            left, method = ("Frame diffusion", pixels[i]), "Video"
         for j, (title, frame) in enumerate([left,
                 (f"{method} +{125*(i+1)} ms", pixels[len(reference)+i]), ("Decoded recorded target", pixels[-8+i])]):
             draw.text((224*j+5, 5), title, fill="white")
             canvas.paste(Image.fromarray(frame), (224*j, 24))
         panels.append(canvas)
-    suffix = f"-{strength:g}-seed{seed}" if diffusion else ""
+    suffix = f"-{strength:g}-seed{seed}" if diffusion or video else ""
     output = path.with_name(f"{path.stem}-step-{saved['step']}{suffix}-rollout.gif")
     panels[0].save(output, save_all=True, append_images=panels[1:], duration=125, loop=0)
     print(output.resolve())
@@ -60,7 +71,7 @@ def dreamer_preview(path, saved, strength, seed):
 @torch.inference_mode()
 def preview(path, strength=.75, seed=17):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion"):
+    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video"):
         return dreamer_preview(path, saved, strength, seed)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()

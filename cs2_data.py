@@ -60,15 +60,24 @@ class CS2Windows:
         return self.ends[-1] if self.ends else 0
 
     def __getitem__(self, i):
+        return self.window(i)
+
+    def window(self, i, *, extra_context=0):
+        """Keep the same targets and prepend history only if every added edge is valid."""
+        if extra_context < 0:
+            raise ValueError("Extra context must be nonnegative")
         if not 0 <= i < len(self):
             raise IndexError(i)
         j = bisect_right(self.ends, i)
         key, starts, frames = self.clips[j]
         start = int(starts[i - (self.ends[j - 1] if j else 0)])
         end = start + self.context + self.horizon
+        split = end - self.horizon
         labels, images = _open_clip(self.split, key, self.representation, frames)
+        if extra_context and start >= extra_context and labels["valid"][start-extra_context:start].all():
+            start -= extra_context
         result = {k: labels[k][start:end - 1].copy() for k in ("delta", "buttons")}
         result["weapon"] = labels["weapon"][start:end - 1].astype(np.int64)
         result.update({k: labels[k][start:end].copy() for k in ("tick", "pose", "frame")})
-        return dict(**result, key=key, context=images[start:start+self.context].copy(),
-                    target=images[start+self.context:end].copy())
+        return dict(**result, key=key, context=images[start:split].copy(),
+                    target=images[split:end].copy())

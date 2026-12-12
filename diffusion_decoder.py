@@ -66,15 +66,19 @@ class DiffusionDecoder(nn.Module):
 
     @torch.no_grad()
     def sample(self, base, state, horizon, reference, noise, steps=8):
-        # Descending power-law noise levels with a final Euler step to zero.
-        schedule = torch.linspace(5 ** (1/7), .015 ** (1/7), steps, device=base.device).pow(7)
-        schedule = F.pad(schedule, (0, 1))
-        z = noise * schedule[0]
-        for high, low in zip(schedule[:-1], schedule[1:]):
-            sigma = high.expand(len(base), 1, 1, 1)
-            clean = self(z, sigma, base, state, horizon, reference)
-            z = clean + (low / high) * (z - clean)
-        return base + z
+        return base + euler_residual(self, noise, (base, state, horizon, reference), steps)
+
+
+def euler_residual(denoise, noise, conditioning, steps):
+    # Descending power-law noise levels with a final Euler step to zero.
+    schedule = torch.linspace(5 ** (1/7), .015 ** (1/7), steps, device=noise.device).pow(7)
+    schedule = F.pad(schedule, (0, 1))
+    z = noise * schedule[0]
+    for high, low in zip(schedule[:-1], schedule[1:]):
+        sigma = high.expand(len(noise), 1, 1, 1)
+        clean = denoise(z, sigma, *conditioning)
+        z = clean + (low / high) * (z - clean)
+    return z
 
 
 def frozen_dreamer(weights):

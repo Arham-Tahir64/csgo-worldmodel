@@ -33,6 +33,32 @@ Run these commands from the repository root with the cached latents, CUDA PyTorc
 
 Use `--resume --steps 4000` on the training command to extend the selected checkpoint to 4,000 total updates. Evaluation compares Dreamer, 50% and 75% latent corrections, and the full eight-step diffusion sampler. It averages two noise seeds over 64 fixed validation windows at 125 ms and one second. Results and image grids go to `data/audit/spatial-dreamer/`. Preview GIFs appear next to the checkpoint. Inspect both edge alignment and pixel error because extra texture can increase edge strength even when it appears in the wrong place.
 
+### Causal video diffusion on the RTX 4060
+
+The video experiment keeps the spatial Dreamer and reference diffusion weights frozen. It trains a separate 11.93M-parameter adapter on eight observations and eight future steps at 8 fps. Each step can attend to patches from the observed frames and the noisy predictions up to that step. Four attention blocks use camera changes and controls. Sampling starts from noise and uses no future images, pixel copying operation or frame warping.
+
+Training uses cached latents, BF16 attention, full precision for Dreamer, and four sequences per batch. Half of each default batch is drawn from clips with at least 30 degrees of cumulative yaw excursion. An auxiliary network learns to infer turn direction from real frame pairs. It provides a yaw loss during training. Pitch remains an input. The other losses measure denoising error and error in the change between consecutive latents.
+
+For a fresh run, prepare the latent cache and a reference diffusion checkpoint as above. The default base is `data/checkpoints/diffusion-ref-extended.pt`. Set `--base data/checkpoints/diffusion-ref.pt` to use the shorter example run. The probe command reuses existing weights and reports validation accuracy.
+
+```powershell
+.\.vae-venv\Scripts\python turn_probe.py
+.\.vae-venv\Scripts\python train_video.py --batch-size 4 --steps 2000
+```
+
+With an existing `data/checkpoints/video.pt`, skip training and run the checks directly. The checkpoint includes the frozen models, moving average, optimizer and random states. Resume with `train_video.py --resume --steps 5000` to reach 5,000 total updates. Checkpoints are replaced every 500 updates and at the final step. The base checkpoint stays untouched.
+
+```powershell
+.\.vae-venv\Scripts\python test_video.py
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video.pt
+.\.vae-venv\Scripts\python evaluate_video.py
+.\.vae-venv\Scripts\python evaluate_video.py --seed 42
+```
+
+The GIF shows frame diffusion, video diffusion and the decoded recorded target. The evaluator compares them on 64 fixed validation windows using identical initial noise and the same target ticks. The baseline sees four frames. Video sees eight when valid history exists, otherwise four. The JSON and large-turn images are in `data/audit/spatial-dreamer/`.
+
+Errors use a 0–255 pixel scale. Compare frame-to-frame error (delta_mae) with motion magnitude (change) because a model can reduce error by moving too little. For turns of at least 30 degrees, the evaluator also zeros and reverses future yaw while holding everything else fixed. Compare recorded and reversed error at the point of maximum cumulative turn. Similar scores give little evidence that the model follows turn direction.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |
