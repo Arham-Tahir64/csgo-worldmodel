@@ -97,7 +97,7 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
                     neutral = model.sample(inputs, noise)
                 assert len(calls) == 8 and (original-neutral).abs().mean() > 1e-6
                 model.zero_motion = False
-                if saved["model_kind"] in ("video_v9", "video_v10"):
+                if saved["model_kind"] in ("video_v9", "video_v10", "video_v11"):
                     torch.testing.assert_close(neutral, parent)
                     model.reverse_motion = True
                     assert (model.sample(inputs, noise)-original).abs().mean() > 1e-6

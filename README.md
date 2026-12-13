@@ -202,6 +202,24 @@ foreach ($seed in 17,42) {
 
 V10 uses the same training caches as V9. Continue with `--v10 --resume` and a larger total step count.
 
+### V11 motion-aware temporal reuse
+
+V10 improved the long-travel subset but generated only 7.57 units of mean pixel change against 14.97 recorded. V11 learns a bounded interpolation between the same-frame V10 latent before and after temporal filtering. The predicted speed limits the blend. This stage freezes V10 and does not move pixels or access future observations. The pair cache uses the same training indices and a separate noise seed at strength 0.75.
+
+```powershell
+.\.vae-venv\Scripts\python cache_v11.py
+.\.vae-venv\Scripts\python train_v8.py --v11 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v11.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v11.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v11.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v11.pt --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v8 video-v9 video-v10 video-v11
+```
+
+Skip pair generation if the cache exists and matches V10. Use `--v11 --resume` with a higher step count to extend the experiment. XYZ interventions affect the layout correction and the temporal gate in V11. The frozen V7 component remains unchanged.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

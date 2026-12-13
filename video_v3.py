@@ -104,7 +104,7 @@ class VideoV3(VideoModel):
         return super().loss(batch, probe) + .5 * self.contrast(batch)
 
 
-MOTION_VIDEO = ("video_v8", "video_v9", "video_v10")
+MOTION_VIDEO = ("video_v8", "video_v9", "video_v10", "video_v11")
 LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO)
 VIDEO_KINDS = ("video", "video_v3", *LONG_VIDEO)
 
@@ -123,8 +123,10 @@ def video_comparison(saved):
     """Return the evaluated model and its exact parent sampler at the original precision."""
     if saved["model_kind"] in MOTION_VIDEO:
         from video_v8 import VideoV8
-        model = VideoV8(saved).eval()
-        return model, model.compare_parent, f"V7 step {saved['v7']['step']}", saved["model_kind"][6:].upper()
+        from video_v11 import VideoV11
+        base = saved.get("v10", saved)
+        model = (VideoV11(saved) if "v10" in saved else VideoV8(saved)).eval()
+        return model, model.compare_parent, f"V7 step {base['v7']['step']}", saved["model_kind"][6:].upper()
     if saved["model_kind"] in LONG_VIDEO[1:]:
         from video_v5 import VideoV5
         model = VideoV5(saved).eval()
