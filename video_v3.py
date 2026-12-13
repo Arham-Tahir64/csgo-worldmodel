@@ -104,7 +104,7 @@ class VideoV3(VideoModel):
         return super().loss(batch, probe) + .5 * self.contrast(batch)
 
 
-MOTION_VIDEO = ("video_v8",)
+MOTION_VIDEO = ("video_v8", "video_v9")
 LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO)
 VIDEO_KINDS = ("video", "video_v3", *LONG_VIDEO)
 

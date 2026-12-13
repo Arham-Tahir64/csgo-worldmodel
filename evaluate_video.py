@@ -80,6 +80,25 @@ def evaluate(path, seed, strength, split="val", zero_motion=False):
                 error = (vel.sum(1)*SCALE - displacement).norm(dim=1)
                 for row, e, d in zip(records, error.tolist(), displacement.norm(dim=1).tolist()):
                     row.update(video_position_error=e, true_distance=d)
+            if hasattr(model, "zero_motion") and not zero_motion:
+                # Use the very same ticks and noise. Decode only the endpoint for this control.
+                model.zero_motion = True
+                try:
+                    neutral = generate("video", batch, initial)[HORIZON-1::HORIZON]
+                finally:
+                    model.zero_motion = False
+                neutral_error = (pixels(neutral) - target[:, -1]).abs().mean((1, 2, 3))
+                for row, value in zip(records, neutral_error.tolist()):
+                    row["zero_xyz_last"] = value
+                if saved["model_kind"] != "video_v8":
+                    model.reverse_motion = True
+                    try:
+                        reverse = generate("video", batch, initial)[HORIZON-1::HORIZON]
+                    finally:
+                        model.reverse_motion = False
+                    reverse_error = (pixels(reverse) - target[:, -1]).abs().mean((1, 2, 3))
+                    for row, value in zip(records, reverse_error.tolist()):
+                        row["reverse_xyz_last"] = value
             frames = {}
             reversed_frames = {}
             for kind in ("baseline", "video"):

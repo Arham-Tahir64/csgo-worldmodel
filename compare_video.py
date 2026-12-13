@@ -40,6 +40,24 @@ def summarize(path, step, seeds, strength, split):
         endpoint = mean(r["metrics"]["video_position_error"] for r in rows)
         print(f"Mean endpoint error {endpoint:.2f}, "
               f"stationary baseline {rows[0]['metrics']['true_distance']:.2f}")
+    if "zero_xyz_last" in rows[0]["rows"][0]:
+        print("One-second pixel MAE by recorded distance (lower is better)")
+        print("distance     windows  baseline  zero XYZ  predicted XYZ   wins vs baseline / zero")
+        for low, high in ((0, 15), (15, 100), (100, float("inf"))):
+            pairs = [pair for pair in zip(*(r["rows"] for r in rows))
+                     if low <= pair[0]["true_distance"] < high]
+            if not pairs:
+                continue
+            base, zero, full = ([mean(w[k] for w in pair) for pair in pairs]
+                                for k in ("baseline_last", "zero_xyz_last", "video_last"))
+            label = f"{low}+" if low == 100 else f"{low} to <{high}"
+            wins = [sum(a < b for a, b in zip(full, other)) for other in (base, zero)]
+            print(f"{label:<12} {len(pairs):>7} {mean(base):>9.3f} {mean(zero):>9.3f} {mean(full):>14.3f}"
+                  f"   {wins[0]} / {wins[1]}")
+            if "reverse_xyz_last" in pairs[0][0]:
+                reverse = [mean(w["reverse_xyz_last"] for w in pair) for pair in pairs]
+                print(f"  reversed XYZ {mean(reverse):.3f}, wins vs reversed "
+                      f"{sum(a < b for a, b in zip(full, reverse))}/{len(full)}")
 
 
 if __name__ == "__main__":

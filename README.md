@@ -161,12 +161,29 @@ V8 trains a second EDM denoiser using the V4 cache's coarse Dreamer predictions,
 foreach ($seed in 17,42) {
     .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v8.pt --seed $seed
     .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v8.pt --seed $seed
-    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v8.pt --seed $seed --zero-motion
 }
 .\.vae-venv\Scripts\python compare_video.py video-v8
 ```
 
-Use the original V4 cache and V7 checkpoint. Resume with `--resume` and the desired total step count. The baseline for these experiments is V7. The zero-motion run suppresses only XYZ conditioning in the new denoiser, leaving the V7 filters and controls intact. The position metric still measures the learned predictor. Compare one-second pixel errors in the subset with at least 100 game units of displacement. Both seeds use identical windows.
+Use the original V4 cache and V7 checkpoint. Resume with `--resume` and the desired total step count. The baseline for these experiments is V7. The evaluator automatically repeats the one-second prediction with XYZ conditioning disabled in the new denoiser, leaving V7 filters and controls intact. Use `--zero-motion` for a separate full-length report. The position metric still measures the learned predictor. Compare one-second pixel errors in the subset with at least 100 game units of displacement. Both seeds use identical windows.
+
+### V9 displacement-dependent layout correction
+
+At 25k steps V8 increased one-second pixel MAE from 35.50 to 36.28 for windows with at least 100 units of travel. Disabling XYZ changed the error by less than 0.01. V9 returns to the V7 checkpoint and learns corrections to the layouts predicted at each of the eight diffusion steps. It uses the same training windows, learned trajectory supervision and 16-frame attention. Signed displacement and distance weight learned spatial correction channels. With XYZ set to zero, the correction vanishes and the output must match V7. The evaluator also reverses XYZ, preserving the magnitude while testing directional sensitivity.
+
+```powershell
+.\.vae-venv\Scripts\python cache_layout.py
+.\.vae-venv\Scripts\python train_v8.py --v9 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v9.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v9.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v9.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v9.pt --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v8 video-v9
+```
+
+Run the cache builder once. It stores only the 8×14 intermediate layouts from the frozen model and never uses a future image to generate them. To continue V9 use `train_v8.py --v9 --resume` and set the desired total number of steps.
 
 ### Dataset sizes
 
