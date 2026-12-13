@@ -97,11 +97,17 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
                     neutral = model.sample(inputs, noise)
                 assert len(calls) == 8 and (original-neutral).abs().mean() > 1e-6
                 model.zero_motion = False
-                if saved["model_kind"] in ("video_v9", "video_v10", "video_v11"):
+                if saved["model_kind"] != "video_v8":
                     torch.testing.assert_close(neutral, parent)
                     model.reverse_motion = True
                     assert (model.sample(inputs, noise)-original).abs().mean() > 1e-6
                     model.reverse_motion = False
+                if saved["model_kind"] == "video_v12":
+                    # Erase older observations only inside the new attention module.
+                    def recent_only(_, args):
+                        return (*args[:-1], args[-1][:, -1:])
+                    with model.gate.register_forward_pre_hook(recent_only):
+                        assert (model.sample(inputs, noise)-original).abs().mean() > 1e-6
                 print("Passed per-step translation conditioning and ablation checks")
             print("Passed V3 initialization, frozen parent and movement tests")
         assert torch.isfinite(original).all()

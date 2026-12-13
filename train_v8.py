@@ -10,7 +10,7 @@ from cache_v4 import CACHE, digest
 from cache_v11 import PAIRS
 from cs2_data import ROOT
 from video_v8 import DENOISERS
-from video_v11 import MotionGate
+from video_v11 import POST_FILTERS
 from cache_layout import LAYOUT
 
 
@@ -34,7 +34,7 @@ def train(args):
                 or not torch.equal(cache_layout["indices"], saved["indices"])):
             raise ValueError("Layout cache mismatch")
         layouts, levels = cache_layout["layouts"].cuda(), cache_layout["sigma"].cuda()
-    if args.version == 11:
+    if kind in POST_FILTERS:
         v10 = saved["v10"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
         sha = saved["v10_hash"] if args.resume else digest(args.base)
         parent = dict(v10=v10, v10_hash=sha)
@@ -42,9 +42,9 @@ def train(args):
         if sha != pairs["sha"] or not torch.equal(pairs["indices"], saved["indices"]):
             raise ValueError("V10 forecast cache mismatch")
         data = {k: x.cuda() for k, x in pairs["tensors"].items()}
-        data.update(last=cache["tensors"]["context"][:, -1:].cuda(),
+        data.update(context=cache["tensors"]["context"].cuda(),
                     delta=cache["tensors"]["delta"].cuda(), target=cache["tensors"]["target"].cuda())
-        net = MotionGate().cuda()
+        net = POST_FILTERS[kind]().cuda()
         opt = torch.optim.AdamW(net.parameters(), lr=2e-4, fused=True)
     else:
         v7 = saved["v7"] if args.resume or args.version == 10 else {
@@ -114,6 +114,7 @@ if __name__ == "__main__":
     versions.add_argument("--v9", action="store_const", const=9, dest="version", help="Train layout corrections")
     versions.add_argument("--v10", action="store_const", const=10, dest="version", help="Train temporal layout changes")
     versions.add_argument("--v11", action="store_const", const=11, dest="version", help="Learn temporal reuse during motion")
+    versions.add_argument("--v12", action="store_const", const=12, dest="version", help="Retrieve observed detail for V10")
     parser.set_defaults(version=8)
     parser.add_argument("--layout", type=Path, default=LAYOUT)
     parser.add_argument("--pairs", type=Path, default=PAIRS)
@@ -122,7 +123,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    args.source_version = args.version - 1 if args.version >= 10 else 7
+    args.source_version = {10: 9, 11: 10, 12: 10}.get(args.version, 7)
     args.base = args.base or ROOT / f"checkpoints/video-v{args.source_version}.pt"
     args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
     if min(args.batch_size, args.steps) < 1:

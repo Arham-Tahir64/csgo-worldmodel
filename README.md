@@ -220,6 +220,24 @@ foreach ($seed in 17,42) {
 
 Skip pair generation if the cache exists and matches V10. Use `--v11 --resume` with a higher step count to extend the experiment. XYZ interventions affect the layout correction and the temporal gate in V11. The frozen V7 component remains unchanged.
 
+### V12 observed detail
+
+V11 increased relative edge strength to 72.9% while frame-to-frame error rose to 17.74. V12 starts separately from V10 and reads attention features from the last observation and frames two, seven and fifteen steps earlier when available. The forecast, previous estimate and controls query those observations. A bounded residual and detail gain adjust the same latent locations without warping. The training loss includes local detail energy as well as temporal changes. Training reuses the V10 pairs built for V11.
+
+```powershell
+.\.vae-venv\Scripts\python train_v8.py --v12 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v12.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v12.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v12.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v12.pt --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v8 video-v9 video-v10 video-v11 video-v12
+.\.vae-venv\Scripts\python preview_motion.py
+```
+
+The final command loads all five 25k checkpoints and renders the first full-history example for each travel category and a large turn at seed 17. Find the comparison in `data/audit/spatial-dreamer/v7-v12-validation.png`.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |
