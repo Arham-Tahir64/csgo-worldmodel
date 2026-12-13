@@ -104,8 +104,22 @@ class VideoV3(VideoModel):
         return super().loss(batch, probe) + .5 * self.contrast(batch)
 
 
+def evaluation_window(data, index, saved):
+    """Keep target ticks fixed. Only prepend contiguous observations from this round."""
+    if saved["model_kind"] == "video_v4":
+        from video_v4 import HISTORY
+        long = data.window(index, extra_context=HISTORY-data.context)
+        if len(long["context"]) == HISTORY:
+            return long
+    return data.window(index, extra_context=8-data.context)
+
+
 def video_comparison(saved):
     """Return the evaluated model and its exact parent sampler at the original precision."""
+    if saved["model_kind"] == "video_v4":
+        from video_v4 import VideoV4
+        model = VideoV4(saved).eval()
+        return model, model.baseline, f"V3 step {saved['parent']['step']}", "V4"
     if saved["model_kind"] == "video_v3":
         parent = VideoModel(saved["parent"]).eval()
 

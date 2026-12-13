@@ -1,0 +1,143 @@
+"""Train the 16-frame movement and detail refiner on frozen V3 rollouts."""
+import argparse
+from copy import deepcopy
+from pathlib import Path
+from time import perf_counter
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from cache_v4 import BASE, CACHE, digest
+from cs2_data import ROOT
+from video_v4 import Refinement
+
+
+class Perceptual(nn.Module):
+    """Backpropagate through a frozen VAE decoder and early ImageNet features."""
+    def __init__(self):
+        super().__init__()
+        from torchvision.models import resnet18, ResNet18_Weights
+        from test_dreamer_detail import load_vae
+        self.vae = load_vae().float()
+        del self.vae.encoder
+        weights = ResNet18_Weights.IMAGENET1K_V1
+        self.net = nn.Sequential(*list(resnet18(weights=weights).children())[:6])
+        self.register_buffer("mean", torch.tensor(weights.transforms().mean).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor(weights.transforms().std).view(1, 3, 1, 1))
+        self.requires_grad_(False).eval().cuda()
+
+    def features(self, z):
+        rgb = self.vae.decode(z / self.vae.config.scaling_factor).sample.float()
+        return self.net(((rgb * .5 + .5).clamp(0, 1) - self.mean) / self.std).float()
+
+    def forward(self, pred, target):
+        return F.l1_loss(self.features(pred), self.features(target))
+
+
+def contrast(z):
+    x = z.flatten(0, 1)
+    return (F.avg_pool2d(x.square(), 4) - F.avg_pool2d(x, 4).square()).clamp_min(1e-6).sqrt()
+
+
+def objective(net, data, strength, perceptual=None, frame=0):
+    forecast = data["coarse"].float() + strength * data["residual"].float()
+    pred, velocity = net(data["context"].float(), data["delta"].float(), data["buttons"], forecast)
+    target, v = data["target"].float(), data["velocity"]
+    # The sample rate is constant, so first differences of velocity are proportional to acceleration.
+    movement = F.smooth_l1_loss(velocity, v, beta=.1)
+    movement += .5 * F.smooth_l1_loss(velocity.diff(dim=1), v.diff(dim=1), beta=.1)
+    movement += .25 * F.l1_loss(velocity.cumsum(1), v.cumsum(1))
+    detail = F.l1_loss(contrast(pred), contrast(target))
+    loss = F.l1_loss(pred, target) + .3 * detail + .25 * movement
+    loss += .1 * F.l1_loss(pred.diff(dim=1), target.diff(dim=1))
+    if perceptual is not None:
+        loss += .4 * perceptual(pred[:1, frame], target[:1, frame])
+    return loss
+
+
+def train(args):
+    path = args.checkpoint
+    if path.exists() and not args.resume:
+        raise SystemExit(f"{path} exists. Use --resume or another --checkpoint.")
+    torch.manual_seed(71)
+    rng = torch.Generator().manual_seed(71)
+    saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
+    expected = "video_v4" if args.resume else "video_v3"
+    if saved["model_kind"] != expected:
+        raise ValueError(f"Expected {expected} weights")
+    if args.resume:
+        parent, sha = saved["parent"], saved["parent_hash"]
+    else:
+        parent = {k: saved[k] for k in ("model_kind", "step", "parent", "ema", "world")}
+        sha = digest(args.base)
+    start = saved["step"] if args.resume else 0
+    if args.steps <= start:
+        raise SystemExit(f"Already at {start} steps")
+    cache = torch.load(args.cache, map_location="cpu", weights_only=True, mmap=True)
+    if cache["parent_hash"] != sha:
+        raise ValueError("Training cache was prepared with different V3 weights")
+    if args.resume and not torch.equal(cache["indices"], saved["indices"]):
+        raise ValueError("Training windows changed")
+    tensors = {k: x.cuda() for k, x in cache["tensors"].items()}
+    net = Refinement().cuda()
+    ema = deepcopy(net).eval().requires_grad_(False)
+    features = Perceptual()
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-4, fused=True)
+    if args.resume:
+        net.load_state_dict(saved["model"])
+        ema.load_state_dict(saved["ema"])
+        opt.load_state_dict(saved["optimizer"])
+        rng.set_state(saved["sampler"])
+        torch.cuda.set_rng_state(saved["cuda_rng"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    print(f"{sum(p.numel() for p in net.parameters()):,} trainable parameters, "
+          f"{len(cache['indices'])} cached windows, batch {args.batch_size}", flush=True)
+    clock = perf_counter()
+    avg, params = list(ema.parameters()), list(net.parameters())
+    running = torch.zeros((), device="cuda")
+    last = start
+    for step in range(start+1, args.steps+1):
+        idx = torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng).cuda()
+        batch = {k: x.index_select(0, idx) for k, x in tensors.items()}
+        strength = torch.rand(args.batch_size, 1, 1, 1, 1, device="cuda") * .25 + .75
+        opt.zero_grad(set_to_none=True)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            # Stagger VAE work and cycle through all future times.
+            loss = objective(net, batch, strength, features if (step-1) % 16 == 0 else None,
+                             ((step-1) // 16) % 8)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
+        opt.step()
+        with torch.no_grad():
+            torch._foreach_lerp_(avg, params, max(.005, 1 / step))
+            running.add_(loss.detach())
+        if step == start+1 or step % 250 == 0 or step == args.steps:
+            print(f"step {step} mean loss {running.item()/(step-last):.5f} "
+                  f"elapsed {perf_counter()-clock:.1f}s peak allocated "
+                  f"{torch.cuda.max_memory_allocated()/2**20:.0f} MiB "
+                  f"reserved {torch.cuda.max_memory_reserved()/2**20:.0f} MiB", flush=True)
+            running.zero_()
+            last = step
+        if step % 1000 == 0 or step == args.steps:
+            state = dict(model_kind="video_v4", step=step, parent=parent, parent_hash=sha,
+                         indices=cache["indices"], probe=saved["probe"], model=net.state_dict(),
+                         ema=ema.state_dict(), optimizer=opt.state_dict(), sampler=rng.get_state(),
+                         cuda_rng=torch.cuda.get_rng_state())
+            tmp = path.with_name(path.name + ".tmp")
+            torch.save(state, tmp)
+            tmp.replace(path)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", type=Path, default=BASE)
+    parser.add_argument("--cache", type=Path, default=CACHE)
+    parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video-v4.pt")
+    parser.add_argument("--steps", type=int, default=25000)
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if min(args.batch_size, args.steps) < 1:
+        parser.error("Steps and batch size must be positive")
+    train(args)

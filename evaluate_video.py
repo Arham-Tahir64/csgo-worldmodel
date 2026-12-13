@@ -11,7 +11,8 @@ from cs2_data import CS2Windows, ROOT
 from evaluate_diffusion import metrics as frame_metrics, summarize
 from test_dreamer_detail import OUT, decode, draw_grid, load_vae
 from video_model import CONTEXT, HORIZON
-from video_v3 import video_comparison
+from video_v3 import evaluation_window, video_comparison
+from video_v4 import HISTORY, SCALE, movement_target
 
 
 def errors(pred, target):
@@ -47,10 +48,10 @@ def evaluate(path, seed, strength):
 
     for start in range(0, len(indices), 4):
         ids = indices[start:start+4]
-        windows = [data.window(i, extra_context=CONTEXT-data.context) for i in ids]
+        windows = [evaluation_window(data, i, saved) for i in ids]
         # Assign noise before grouping. At round boundaries the video model may have only four frames.
         noise = torch.randn((len(ids), *windows[0]["target"].shape), generator=rng, device="cuda")
-        for length in (data.context, CONTEXT):
+        for length in sorted({len(w["context"]) for w in windows}):
             group = [j for j, w in enumerate(windows) if len(w["context"]) == length]
             if not group:
                 continue
@@ -64,6 +65,13 @@ def evaluate(path, seed, strength):
             records = [dict(index=ids[j], context=length, peak_yaw=peak[i].item(),
                             true_change=target[i].diff(dim=0).abs().mean().item())
                        for i, j in enumerate(group)]
+            if hasattr(model, "refiner"):
+                vel = model.refiner.encode(batch["context"].cuda().float(), batch["delta"].cuda().float(),
+                                           batch["buttons"].cuda())[-1]
+                displacement = movement_target(batch["pose"].cuda()).sum(1) * SCALE
+                error = (vel.sum(1)*SCALE - displacement).norm(dim=1)
+                for row, e, d in zip(records, error.tolist(), displacement.norm(dim=1).tolist()):
+                    row.update(video_position_error=e, true_distance=d)
             frames = {}
             reversed_frames = {}
             for kind in ("baseline", "video"):
@@ -111,7 +119,8 @@ def evaluate(path, seed, strength):
             metrics[f"{kind}_{key}"] = summary[key]
     result = dict(step=saved["step"], seed=seed, strength=strength, windows=len(rows),
                   baseline=parent_label, video=model_label,
-                  short_context=sum(r["context"] < CONTEXT for r in rows),
+                  short_context=sum(r["context"] < (HISTORY if hasattr(model, "refiner") else CONTEXT)
+                                    for r in rows),
                   turns=sum(r["peak_yaw"] >= 30 for r in rows), metrics=metrics)
     print(json.dumps(result, indent=2))
     (OUT / f"{name}.json").write_text(json.dumps(dict(**result, rows=rows), indent=2, allow_nan=False))

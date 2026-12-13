@@ -86,6 +86,23 @@ Run the GPU checks one at a time on an 8 GB card. The preview columns show V2, V
 
 `evaluate_turns.py` uses 256 validation windows and scores individual transitions at 5 and 30 degrees. It counts how often the probe detects the requested sign under recorded controls, reversed controls and both on the same example. Neutral predictions count as misses. The probe also supplies a training loss, so use these counts alongside the pixel metrics and visual examples. Both tests cover a single held-out match. For a smaller evaluation batch use `evaluate_turns.py --batch-size 2`.
 
+### V4 movement and detail
+
+V4 freezes a trained V3 and adds a causal refiner. The refiner reads 16 observations compressed to 28 patches each and predicts eight local XYZ increments from past images and controls. Displacement and acceleration follow by summation and differencing. The motion loss uses recorded positions only as labels. Learned attention and local convolutions refine the V3 latents without warping. At round boundaries the evaluator falls back to eight or four valid observations, keeping V3's target ticks fixed.
+
+Use the CUDA environment with torchvision matching PyTorch (tested with torch 2.7.0 and torchvision 0.22.0). The first cache build needs `data/checkpoints/video-v3.pt` and the latent cache. It stores V3's coarse predictions and diffusion residuals for 8,192 distinct training windows. The training script checks the V3 hash and varies diffusion strength from 0.75 to 1.0. Every 16 updates it adds a frozen ResNet-18 feature loss on a VAE-decoded pair, cycling through all eight prediction times. Torchvision loads the ImageNet V1 weights from its cache or downloads them on first use.
+
+```powershell
+.\.vae-venv\Scripts\python cache_v4.py
+.\.vae-venv\Scripts\python train_v4.py --steps 25000 --batch-size 4
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v4.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v4.pt
+.\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v4.pt
+.\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v4.pt
+```
+
+Skip cache creation if the matching cache exists. Use `--resume` with the same training command after an interruption. Checkpoints include the frozen parent and optimizer, with the moving average used for inference. Repeat both evaluations with `--seed 42` for a second noise draw. Compare V3 and V4 with matching noise. Smaller position error is better, in game units after one second. The zero-motion error equals `true_distance`. Inspect edge alignment, motion and turn accuracy alongside pixel error. The test split stays unused during development.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

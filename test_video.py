@@ -7,7 +7,8 @@ from torch.utils.data import default_collate
 
 from cs2_data import CS2Windows, ROOT
 from video_model import CONTEXT, HORIZON
-from video_v3 import VideoV3, paired_inputs, ranking_loss, video_comparison
+from video_v3 import VideoV3, paired_inputs, ranking_loss, video_comparison, evaluation_window
+from video_v4 import HISTORY, Refinement, movement_target
 
 
 def check_v3(saved, model, baseline, batch, noise):
@@ -49,18 +50,19 @@ def check_v3(saved, model, baseline, batch, noise):
 @torch.inference_mode()
 def check_video(path=ROOT / "checkpoints/video.pt"):
     data = CS2Windows("val", horizon=HORIZON)
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    required = HISTORY if saved["model_kind"] == "video_v4" else CONTEXT
     extended = []
     for i in torch.linspace(0, len(data) - 1, 64).long().tolist():
         short = data[i]
-        long = data.window(i, extra_context=CONTEXT-data.context)
+        long = evaluation_window(data, i, saved)
         assert long["key"] == short["key"]
         for key in ("context", "target", "tick", "delta", "buttons", "weapon"):
             assert (long[key][-len(short[key]):] == short[key]).all(), key
-        if len(long["context"]) == CONTEXT:
+        if len(long["context"]) == required:
             extended.append(long)
     assert extended and len(data.window(0, extra_context=4)["context"]) == data.context
     batch = default_collate(extended[:2])
-    saved = torch.load(path, map_location="cpu", weights_only=True)
     model, baseline, _, _ = video_comparison(saved)
     noise = torch.randn(batch["target"].flatten(0, 1).shape, device="cuda",
                         generator=torch.Generator(device="cuda").manual_seed(17))
@@ -70,6 +72,24 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
         check_v3(saved, model, baseline, batch, noise)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         original = model.sample(batch, noise)
+        if required == HISTORY:
+            parent = baseline(inputs, noise, .75)
+            context = inputs["context"].cuda().float()
+            delta = inputs["delta"].cuda().float()
+            buttons = inputs["buttons"].cuda()
+            initial = Refinement().cuda()(context, delta, buttons, parent.reshape_as(batch["target"]))[0]
+            torch.testing.assert_close(initial.flatten(0, 1), parent)
+            assert not any(p.requires_grad for p in model.parent.parameters())
+            assert (original-parent).abs().mean() > 1e-5
+            pose = torch.zeros(1, 9, 5)
+            pose[..., 3] = 90
+            pose[..., 1] = torch.arange(9)*32
+            torch.testing.assert_close(movement_target(pose)[0, 0], torch.tensor([1., 0., 0.]))
+            v = model.refiner.encode(context, delta, buttons)[-1]
+            delta2 = delta.clone()
+            delta2[:, -1, 0] += 90
+            torch.testing.assert_close(v[:, :-1], model.refiner.encode(context, delta2, buttons)[-1][:, :-1])
+            print("Passed V3 initialization, frozen parent and movement tests")
         assert torch.isfinite(original).all()
         torch.testing.assert_close(model.sample(inputs, noise), original)
         changed = dict(inputs, delta=inputs["delta"].clone())

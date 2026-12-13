@@ -9,7 +9,7 @@ from torch.utils.data import default_collate
 from cs2_data import CS2Windows, ROOT
 from turn_probe import TurnProbe
 from video_model import CONTEXT, HORIZON
-from video_v3 import video_comparison
+from video_v3 import evaluation_window, video_comparison
 
 
 def scores(yaw, real, recorded, reverse, threshold):
@@ -45,11 +45,17 @@ def evaluate(path, seed, strength, batch_size=4):
     noise_blocks = [torch.randn(8, HORIZON, 4, 16, 28, device="cuda", generator=rng)
                     for _ in range(len(indices) // 8)]
     all_noise = torch.cat(noise_blocks)
-    for start in range(0, len(indices), batch_size):
-        batch = default_collate([data[i] for i in indices[start:start+batch_size]])
+    windows = [evaluation_window(data, i, saved) for i in indices]
+    order = sorted(range(len(windows)), key=lambda i: len(windows[i]["context"]))
+    start = 0
+    while start < len(order):
+        length = len(windows[order[start]]["context"])
+        ids = [i for i in order[start:start+batch_size] if len(windows[i]["context"]) == length]
+        start += len(ids)
+        batch = default_collate([windows[i] for i in ids])
         last = batch["context"][:, -1:].cuda().float()
         target = batch["target"].cuda().float()
-        noise = all_noise[start:start+batch_size].flatten(0, 1)
+        noise = all_noise[ids].flatten(0, 1)
         opposite = dict(batch, delta=batch["delta"].clone())
         opposite["delta"][:, -HORIZON:, 0].neg_()
         signs = [batch["delta"][:, -HORIZON:, 0].cuda(), read(last, target)]
