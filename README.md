@@ -1,6 +1,10 @@
 # CS2 world-model data
 
-**Selected checkpoint** — V7 at 25,000 updates. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V7 comparison, selection criteria, limitations and reproduction commands. Model weights, cached data and generated previews stay in the ignored `data/` directory.
+**Selected checkpoint** — V10 after 25,000 updates on top of V9. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V12 comparison, selection criteria, limitations and reproduction commands. Model weights, cached data and generated previews stay in the ignored `data/` directory.
+
+```powershell
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v10.pt --strength 0.75 --seed 17
+```
 
 The pinned Dust II Tiny release provides synchronized RGB, controls and game state. The local importer uses its official match splits and treats each POV independently. The public data is available under CC BY-NC 4.0 subject to the dataset publisher's stated terms. [Dataset and attribution](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset)
 
