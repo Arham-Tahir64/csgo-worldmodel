@@ -7,7 +7,7 @@ from torch.utils.data import default_collate
 
 from cs2_data import CS2Windows, ROOT
 from video_model import CONTEXT, HORIZON
-from video_v3 import VideoV3, paired_inputs, ranking_loss, video_comparison, evaluation_window
+from video_v3 import LONG_VIDEO, VideoV3, paired_inputs, ranking_loss, video_comparison, evaluation_window
 from video_v4 import HISTORY, Refinement, movement_target
 
 
@@ -51,7 +51,7 @@ def check_v3(saved, model, baseline, batch, noise):
 def check_video(path=ROOT / "checkpoints/video.pt"):
     data = CS2Windows("val", horizon=HORIZON)
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    required = HISTORY if saved["model_kind"] in ("video_v4", "video_v5", "video_v6") else CONTEXT
+    required = HISTORY if saved["model_kind"] in LONG_VIDEO else CONTEXT
     extended = []
     for i in torch.linspace(0, len(data) - 1, 64).long().tolist():
         short = data[i]

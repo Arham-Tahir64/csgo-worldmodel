@@ -24,15 +24,17 @@ def errors(pred, target):
 
 
 @torch.inference_mode()
-def evaluate(path, seed, strength):
+def evaluate(path, seed, strength, split="val"):
     saved = torch.load(path, weights_only=True, map_location="cpu")
     model, baseline, parent_label, model_label = video_comparison(saved)
     vae = load_vae()
-    data = CS2Windows("val", horizon=HORIZON)
+    data = CS2Windows(split, horizon=HORIZON)
     indices = torch.linspace(0, len(data) - 1, 64).long().tolist()
     rng = torch.Generator(device="cuda").manual_seed(seed)
     OUT.mkdir(parents=True, exist_ok=True)
     name = f"{path.stem}-{saved['step']}-seed{seed}-strength{strength:g}"
+    if split != "val":
+        name = f"{split}-{name}"
     rows, panels, labels = [], [], []
     paired_panels = []
     detail = {"baseline": [], "video": []}
@@ -117,7 +119,7 @@ def evaluate(path, seed, strength):
         summary = summarize(values)
         for key in ("relative_edge", "gradient_cosine", "gradient_mae"):
             metrics[f"{kind}_{key}"] = summary[key]
-    result = dict(step=saved["step"], seed=seed, strength=strength, windows=len(rows),
+    result = dict(step=saved["step"], seed=seed, strength=strength, windows=len(rows), split=split,
                   baseline=parent_label, video=model_label,
                   short_context=sum(r["context"] < (HISTORY if hasattr(model, "refiner") else CONTEXT)
                                     for r in rows),
@@ -136,8 +138,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video.pt")
     parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--strength", type=float, default=.75)
     args = parser.parse_args()
     if not 0 <= args.strength <= 1:
         parser.error("Strength must be between zero and one")
-    evaluate(args.checkpoint, args.seed, args.strength)
+    evaluate(args.checkpoint, args.seed, args.strength, args.split)

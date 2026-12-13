@@ -87,12 +87,13 @@ def train(args):
     rng = torch.Generator().manual_seed(71)
     saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
     kind = f"video_v{args.version}"
-    expected = kind if args.resume else f"video_v{args.version-1}"
+    # Compare the two temporal filters starting from the same V5 weights.
+    expected = kind if args.resume else f"video_v{min(args.version-1, 5)}"
     if saved["model_kind"] != expected:
         raise ValueError(f"Expected {expected} weights")
     mixing = args.version >= 5
     if mixing:
-        v4 = saved["v4"] if args.resume or args.version == 6 else {
+        v4 = saved["v4"] if args.resume or args.version >= 6 else {
             k: saved[k] for k in ("model_kind", "step", "parent", "ema")}
         sha = saved["parent_hash"]
     elif args.resume:
@@ -112,8 +113,8 @@ def train(args):
     if mixing:
         refiner = Refinement().cuda().eval().requires_grad_(False)
         refiner.load_state_dict(v4["ema"])
-        if args.version == 6:
-            net = TemporalMixer().cuda()
+        if args.version >= 6:
+            net = TemporalMixer(bounded=args.version == 7).cuda()
             if not args.resume:
                 net.spatial.load_state_dict(saved["ema"])
         else:
@@ -179,6 +180,7 @@ if __name__ == "__main__":
     versions = parser.add_mutually_exclusive_group()
     versions.add_argument("--v5", action="store_const", const=5, dest="version", help="Train a spatial mixer")
     versions.add_argument("--v6", action="store_const", const=6, dest="version", help="Train a temporal mixer")
+    versions.add_argument("--v7", action="store_const", const=7, dest="version", help="Train a bounded temporal mixer")
     parser.set_defaults(version=4)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--cache", type=Path, default=CACHE)
@@ -187,7 +189,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    args.base = args.base or ROOT / f"checkpoints/video-v{args.version-1}.pt"
+    args.base = args.base or ROOT / f"checkpoints/video-v{min(args.version-1, 5)}.pt"
     args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
     if min(args.batch_size, args.steps) < 1:
         parser.error("Steps and batch size must be positive")

@@ -43,8 +43,9 @@ class DetailMixer(nn.Module):
 
 class TemporalMixer(nn.Module):
     """V6 learns how much preceding detail to retain at the same spatial location."""
-    def __init__(self):
+    def __init__(self, bounded=False):
         super().__init__()
+        self.bounded = bounded
         self.spatial = DetailMixer().requires_grad_(False)
         self.filter = nn.Sequential(nn.Conv2d(24, 48, 3, padding=1), nn.SiLU(),
                                     nn.Conv2d(48, 48, 3, padding=1), nn.SiLU(),
@@ -66,16 +67,25 @@ class TemporalMixer(nn.Module):
         # Disable reuse through turns. Never reindex pixels or look at later predictions.
         stable = torch.exp(-speed / 3)[..., None, None]
         near = torch.exp(-angle / 3 - distance.norm(dim=-1, keepdim=True) / 2)[..., None, None]
-        mix = torch.lerp(current, previous, .45 * stable * short)
+        if self.bounded:
+            # V7 restricts the older estimate more strongly when the camera translates.
+            travel = velocity.norm(dim=-1, keepdim=True)[..., None, None]
+            reuse = .36 * stable / (1 + .65 * travel)
+            correction = stable * (.15 * gain - .015)
+        else:
+            reuse = .45 * stable
+            correction = stable * (.22 * gain - .1)
+        mix = torch.lerp(current, previous, reuse * short)
         mix = torch.lerp(mix, last, .85 * stable * near * anchor)
-        return mix + stable * (.22 * gain - .1) * (mix - smooth(mix))
+        return mix + correction * (mix - smooth(mix))
 
 
 class VideoV5(VideoV4):
     def __init__(self, saved):
         super().__init__(saved["v4"])
         self.refiner.requires_grad_(False)
-        self.mixer = (TemporalMixer() if saved["model_kind"] == "video_v6" else DetailMixer()).cuda()
+        kind = saved["model_kind"]
+        self.mixer = (DetailMixer() if kind == "video_v5" else TemporalMixer(bounded=kind == "video_v7")).cuda()
         self.mixer.load_state_dict(saved["ema"])
 
     @torch.no_grad()

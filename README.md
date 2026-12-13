@@ -131,6 +131,23 @@ V5 restored large-turn accuracy and increased edge strength to 79% of the record
 
 The training command expects the V5 checkpoint and original V4 training cache. Resume with `--v6 --resume`. Run both evaluations with the default seed 17 and with `--seed 42`.
 
+### V7 bounded temporal refinement
+
+V6 reduced temporal error to 17.04 with 79.3% large-turn sign accuracy. Its relative edge strength was 67.6%, below the 70% objective. V7 starts from the same frozen V5 model as V6. It restricts same-location temporal averaging when predicted speed is high and limits the amount of detail the filter can suppress. Training uses the same data, noise distribution and loss as V6.
+
+```powershell
+.\.vae-venv\Scripts\python train_v4.py --v7 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v7.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v7.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v7.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v7.pt --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v7
+```
+
+Pass several checkpoint stems to `compare_video.py` to compare completed evaluations. All three evaluation commands support `--split test` for a separate final check. Test reports have a distinct filename prefix. The same validation examples are reused across iterations, so two seeds measure noise sensitivity rather than doubling the sample count.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

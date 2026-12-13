@@ -1,0 +1,54 @@
+"""Summarize paired video and turn evaluations without running another GPU job."""
+import argparse
+import json
+from statistics import mean
+
+from cs2_data import ROOT
+
+
+def summarize(path, step, seeds, strength, split):
+    out = ROOT / "audit/spatial-dreamer"
+    rows, turns = [], []
+    for seed in seeds:
+        prefix = "" if split == "val" else f"{split}-"
+        name = f"{prefix}{path}-{step}-seed{seed}-strength{strength:g}"
+        rows.append(json.loads((out / f"{name}.json").read_text()))
+        turns.append(json.loads((out / f"{name}-turns.json").read_text()))
+    indices = [r["index"] for r in rows[0]["rows"]]
+    for run, turn in zip(rows, turns):
+        if [r["index"] for r in run["rows"]] != indices or run["video"] != rows[0]["video"]:
+            raise ValueError("Mixed evaluation windows or models")
+        if run["seed"] != turn["seed"] or run["step"] != turn["step"]:
+            raise ValueError("Mismatched image and direction runs")
+    print(f"{path} | {split} | {step} updates | seeds {seeds} | strength {strength:g}")
+    print(f"Image windows {len(indices)}, turn windows {turns[0]['windows']}")
+    print(f"{'model':<16} {'MAE':>6} {'1 sec':>6} {'delta':>6} {'change':>7} {'edges':>7} "
+          f"{'align':>6} {'peak':>6} {'yaw':>7} {'both':>7}")
+    for key in ("baseline", "video"):
+        label = rows[0][key]
+        def metric(k):
+            return mean(r["metrics"][f"{key}_{k}"] for r in rows)
+        yaw = [t["yaw_at_least_30"][label] for t in turns]
+        def rate(k):
+            return sum(t[k] for t in yaw) / sum(t["count"] for t in yaw)
+        print(f"{label:<16} {metric('mae'):6.2f} {metric('last'):6.2f} {metric('delta_mae'):6.2f} "
+              f"{metric('change'):7.2f} {metric('relative_edge'):7.1%} {metric('gradient_cosine'):6.3f} "
+              f"{metric('peak_recorded'):6.2f} {rate('recorded'):7.1%} {rate('both'):7.1%}")
+    print(f"True change {rows[0]['metrics']['true_change']:.2f}, "
+          f"peak turns {rows[0]['turns']}, individual large turns {yaw[0]['count']}")
+    if "video_position_error" in rows[0]["metrics"]:
+        endpoint = mean(r["metrics"]["video_position_error"] for r in rows)
+        print(f"Mean endpoint error {endpoint:.2f}, "
+              f"stationary baseline {rows[0]['metrics']['true_distance']:.2f}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("names", nargs="+", help="Checkpoint stems, e.g. video-v4 video-v5")
+    parser.add_argument("--step", type=int, default=25000)
+    parser.add_argument("--strength", type=float, default=.75)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[17, 42])
+    parser.add_argument("--split", choices=("val", "test"), default="val")
+    args = parser.parse_args()
+    for name in args.names:
+        summarize(name, args.step, args.seeds, args.strength, args.split)

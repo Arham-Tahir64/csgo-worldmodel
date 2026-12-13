@@ -13,19 +13,18 @@ from world_model import LatentPredictor
 from motion_model import MotionPredictor
 from dreamer import DreamerWorldModel
 from spatial_dreamer import SpatialDreamer
+from video_v3 import VIDEO_KINDS, evaluation_window, video_comparison
 
 
 @torch.inference_mode()
 def dreamer_preview(path, saved, strength, seed):
     dataset = CS2Windows("val", horizon=8)
-    video = saved["model_kind"] in ("video", "video_v3", "video_v4", "video_v5", "video_v6")
-    from video_v3 import evaluation_window
+    video = saved["model_kind"] in VIDEO_KINDS
     index = len(dataset) // 2
     sample = evaluation_window(dataset, index, saved) if video else dataset[index]
     batch = default_collate([sample])
     diffusion = saved["model_kind"] == "diffusion"
     if video:
-        from video_v3 import video_comparison
         model, baseline, parent_label, model_label = video_comparison(saved)
         rng = torch.Generator(device="cuda").manual_seed(seed)
         noise = torch.randn(batch["target"][0].shape, device="cuda", generator=rng)
@@ -73,7 +72,7 @@ def dreamer_preview(path, saved, strength, seed):
 @torch.inference_mode()
 def preview(path, strength=.75, seed=17):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video", "video_v3", "video_v4", "video_v5", "video_v6"):
+    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", *VIDEO_KINDS):
         return dreamer_preview(path, saved, strength, seed)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()
