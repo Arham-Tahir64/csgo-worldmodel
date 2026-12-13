@@ -85,10 +85,19 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
             pose[..., 3] = 90
             pose[..., 1] = torch.arange(9)*32
             torch.testing.assert_close(movement_target(pose)[0, 0], torch.tensor([1., 0., 0.]))
-            v = model.refiner.encode(context, delta, buttons)[-1]
+            memory = model.denoiser.memory if hasattr(model, "denoiser") else model.refiner
+            v = memory.observe(context, delta, buttons)[-1]
             delta2 = delta.clone()
             delta2[:, -1, 0] += 90
-            torch.testing.assert_close(v[:, :-1], model.refiner.encode(context, delta2, buttons)[-1][:, :-1])
+            torch.testing.assert_close(v[:, :-1], memory.observe(context, delta2, buttons)[-1][:, :-1])
+            if hasattr(model, "zero_motion"):
+                model.zero_motion = True
+                calls = []
+                with model.denoiser.register_forward_hook(lambda *args: calls.append(1)):
+                    neutral = model.sample(inputs, noise)
+                assert len(calls) == 8 and (original-neutral).abs().mean() > 1e-6
+                model.zero_motion = False
+                print("Passed per-step translation conditioning and ablation checks")
             print("Passed V3 initialization, frozen parent and movement tests")
         assert torch.isfinite(original).all()
         torch.testing.assert_close(model.sample(inputs, noise), original)

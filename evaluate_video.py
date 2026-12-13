@@ -24,7 +24,7 @@ def errors(pred, target):
 
 
 @torch.inference_mode()
-def evaluate(path, seed, strength, split="val"):
+def evaluate(path, seed, strength, split="val", zero_motion=False):
     saved = torch.load(path, weights_only=True, map_location="cpu")
     model, baseline, parent_label, model_label = video_comparison(saved)
     vae = load_vae()
@@ -33,6 +33,11 @@ def evaluate(path, seed, strength, split="val"):
     rng = torch.Generator(device="cuda").manual_seed(seed)
     OUT.mkdir(parents=True, exist_ok=True)
     name = f"{path.stem}-{saved['step']}-seed{seed}-strength{strength:g}"
+    if zero_motion:
+        if not hasattr(model, "zero_motion"):
+            raise ValueError("This checkpoint has no translation-conditioned denoiser")
+        model.zero_motion = True
+        name += "-zero-motion"
     if split != "val":
         name = f"{split}-{name}"
     rows, panels, labels = [], [], []
@@ -68,8 +73,9 @@ def evaluate(path, seed, strength, split="val"):
                             true_change=target[i].diff(dim=0).abs().mean().item())
                        for i, j in enumerate(group)]
             if hasattr(model, "refiner"):
-                vel = model.refiner.encode(batch["context"].cuda().float(), batch["delta"].cuda().float(),
-                                           batch["buttons"].cuda())[-1]
+                memory = model.denoiser.memory if hasattr(model, "denoiser") else model.refiner
+                vel = memory.observe(batch["context"].cuda().float(), batch["delta"].cuda().float(),
+                                     batch["buttons"].cuda())[-1]
                 displacement = movement_target(batch["pose"].cuda()).sum(1) * SCALE
                 error = (vel.sum(1)*SCALE - displacement).norm(dim=1)
                 for row, e, d in zip(records, error.tolist(), displacement.norm(dim=1).tolist()):
@@ -120,7 +126,7 @@ def evaluate(path, seed, strength, split="val"):
         for key in ("relative_edge", "gradient_cosine", "gradient_mae"):
             metrics[f"{kind}_{key}"] = summary[key]
     result = dict(step=saved["step"], seed=seed, strength=strength, windows=len(rows), split=split,
-                  baseline=parent_label, video=model_label,
+                  baseline=parent_label, video=model_label, zero_motion=zero_motion,
                   short_context=sum(r["context"] < (HISTORY if hasattr(model, "refiner") else CONTEXT)
                                     for r in rows),
                   turns=sum(r["peak_yaw"] >= 30 for r in rows), metrics=metrics)
@@ -138,9 +144,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video.pt")
     parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--zero-motion", action="store_true", help="Zero only the new XYZ input to diffusion")
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--strength", type=float, default=.75)
     args = parser.parse_args()
     if not 0 <= args.strength <= 1:
         parser.error("Strength must be between zero and one")
-    evaluate(args.checkpoint, args.seed, args.strength, args.split)
+    evaluate(args.checkpoint, args.seed, args.strength, args.split, args.zero_motion)

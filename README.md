@@ -150,6 +150,24 @@ foreach ($seed in 17,42) {
 
 Pass several checkpoint stems to `compare_video.py` to compare completed evaluations. All three evaluation commands support `--split test` for a separate final check. Test reports have a distinct filename prefix. The same validation examples are reused across iterations, so two seeds measure noise sensitivity rather than doubling the sample count.
 
+### V8 translation-conditioned diffusion
+
+V8 trains a second EDM denoiser using the V4 cache's coarse Dreamer predictions, true future latents and fresh noise. It initializes the 16-frame movement network from V4 and jointly trains it with the denoiser. The predicted velocity, displacement and acceleration modulate spatial attention queries at each of the eight sampling steps. The frozen V3 estimate has more influence on fast turns. V7's original detail and temporal filters remain fixed. Only recorded controls and past images enter sampling.
+
+```powershell
+.\.vae-venv\Scripts\python train_v8.py --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v8.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v8.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v8.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v8.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v8.pt --seed $seed --zero-motion
+}
+.\.vae-venv\Scripts\python compare_video.py video-v8
+```
+
+Use the original V4 cache and V7 checkpoint. Resume with `--resume` and the desired total step count. The baseline for these experiments is V7. The zero-motion run suppresses only XYZ conditioning in the new denoiser, leaving the V7 filters and controls intact. The position metric still measures the learned predictor. Compare one-second pixel errors in the subset with at least 100 game units of displacement. Both seeds use identical windows.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

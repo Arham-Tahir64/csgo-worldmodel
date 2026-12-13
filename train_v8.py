@@ -1,0 +1,89 @@
+"""Train the joint motion denoiser against fresh noise and cached Dreamer states."""
+import argparse
+from copy import deepcopy
+from pathlib import Path
+from time import perf_counter
+
+import torch
+
+from cache_v4 import CACHE
+from cs2_data import ROOT
+from video_v8 import MotionDenoiser
+
+
+def train(args):
+    path = args.checkpoint
+    if path.exists() and not args.resume:
+        raise SystemExit(f"{path} exists. Use --resume or choose a different path.")
+    torch.manual_seed(83)
+    rng = torch.Generator().manual_seed(83)
+    saved = torch.load(path if args.resume else args.base, weights_only=True, map_location="cpu")
+    kind = "video_v8"
+    if saved["model_kind"] != (kind if args.resume else "video_v7"):
+        raise ValueError("Start with V7 or resume the matching checkpoint")
+    v7 = saved["v7"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v4", "ema")}
+    cache = torch.load(args.cache, map_location="cpu", weights_only=True, mmap=True)
+    if cache["parent_hash"] != saved["parent_hash"] or not torch.equal(cache["indices"], saved["indices"]):
+        raise ValueError("Use the original V4 cache for this V7 model")
+    data = {k: v.cuda() for k, v in cache["tensors"].items() if k != "residual"}
+    net = MotionDenoiser().cuda()
+    weights = v7["v4"]["ema"]
+    net.memory.load_state_dict({k: weights[k] for k in net.memory.state_dict()})
+    avg = deepcopy(net).eval().requires_grad_(False)
+    opt = torch.optim.AdamW([
+        dict(params=net.memory.parameters(), lr=3e-5),
+        dict(params=[p for n, p in net.named_parameters() if not n.startswith("memory.")], lr=2e-4)
+    ], fused=True)
+    start = 0
+    if args.resume:
+        start = saved["step"]
+        opt.load_state_dict(saved["optimizer"])
+        net.load_state_dict(saved["model"])
+        avg.load_state_dict(saved["ema"])
+        rng.set_state(saved["sampler"])
+        torch.cuda.set_rng_state(saved["cuda_rng"])
+    if start >= args.steps:
+        raise SystemExit(f"Already at {start} steps")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    params, ema = list(net.parameters()), list(avg.parameters())
+    print(f"{sum(p.numel() for p in params):,} trainable parameters, batch {args.batch_size}", flush=True)
+    running = torch.zeros((), device="cuda")
+    clock, last = perf_counter(), start
+    for step in range(start+1, args.steps+1):
+        idx = torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng).cuda()
+        batch = {k: v.index_select(0, idx) for k, v in data.items()}
+        opt.zero_grad(set_to_none=True)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            loss = net.objective(batch)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
+        opt.step()
+        with torch.no_grad():
+            torch._foreach_lerp_(ema, params, max(.005, 1/step))
+            running.add_(loss.detach())
+        if step == start+1 or step % 500 == 0 or step == args.steps:
+            print(f"step {step} mean loss {running.item()/(step-last):.5f} elapsed {perf_counter()-clock:.1f}s "
+                  f"reserved {torch.cuda.max_memory_reserved()/2**20:.0f} MiB", flush=True)
+            running.zero_()
+            last = step
+        if step % 1000 == 0 or step == args.steps:
+            tmp = path.with_name(path.name+".tmp")
+            torch.save(dict(model_kind=kind, step=step, v7=v7, probe=saved["probe"],
+                            parent_hash=saved["parent_hash"], indices=cache["indices"],
+                            model=net.state_dict(), ema=avg.state_dict(), optimizer=opt.state_dict(),
+                            sampler=rng.get_state(), cuda_rng=torch.cuda.get_rng_state()), tmp)
+            tmp.replace(path)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", type=Path, default=ROOT / "checkpoints/video-v7.pt")
+    parser.add_argument("--cache", type=Path, default=CACHE)
+    parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video-v8.pt")
+    parser.add_argument("--steps", type=int, default=25000)
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if min(args.batch_size, args.steps) < 1:
+        parser.error("Steps and batch size must be positive")
+    train(args)

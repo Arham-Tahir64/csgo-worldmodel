@@ -36,7 +36,7 @@ class CausalBlock(nn.Module):
         return x + F.silu(self.conv(left).transpose(1, 2))
 
 
-class Refinement(nn.Module):
+class MovementMemory(nn.Module):
     """Compress each observation to 28 patches. Predict velocity and condition detail on its integral."""
     def __init__(self):
         super().__init__()
@@ -46,17 +46,8 @@ class Refinement(nn.Module):
         self.motion = nn.Sequential(nn.Linear(128+20, 128),
                                     *(CausalBlock(d) for d in (1, 2, 4, 8)), nn.LayerNorm(128))
         self.velocity = nn.Linear(128, 3)
-        self.condition = nn.Linear(128+9, 128)
-        self.query = nn.Linear(32, 128)
-        self.position = nn.Parameter(torch.randn(1, HORIZON, 112, 128) * .02)
-        self.read = nn.MultiheadAttention(128, 4, batch_first=True)
-        self.local = nn.Sequential(nn.Conv2d(32+8, 96, 3, padding=1), nn.SiLU(),
-                                   nn.Conv2d(96, 96, 3, padding=1), nn.SiLU(),
-                                   nn.Conv2d(96, 4, 3, padding=1))
-        nn.init.zeros_(self.local[-1].weight)
-        nn.init.zeros_(self.local[-1].bias)
 
-    def encode(self, context, delta, buttons):
+    def observe(self, context, delta, buttons):
         b, n = context.shape[:2]
         patches = F.pixel_unshuffle(context.flatten(0, 1), 4).flatten(2).transpose(1, 2)
         visual = self.patch(patches).reshape(b, n, 28, 128)
@@ -73,10 +64,28 @@ class Refinement(nn.Module):
         x = torch.cat((observed, buttons.float(), phase, angles.sin(), angles.cos()), -1)
         hidden = self.motion(x)[:, -HORIZON:]
         velocity = self.velocity(hidden).float()
+        return memory.flatten(1, 2), hidden, velocity
+
+
+class Refinement(MovementMemory):
+    def __init__(self):
+        super().__init__()
+        self.condition = nn.Linear(128+9, 128)
+        self.query = nn.Linear(32, 128)
+        self.position = nn.Parameter(torch.randn(1, HORIZON, 112, 128) * .02)
+        self.read = nn.MultiheadAttention(128, 4, batch_first=True)
+        self.local = nn.Sequential(nn.Conv2d(32+8, 96, 3, padding=1), nn.SiLU(),
+                                   nn.Conv2d(96, 96, 3, padding=1), nn.SiLU(),
+                                   nn.Conv2d(96, 4, 3, padding=1))
+        nn.init.zeros_(self.local[-1].weight)
+        nn.init.zeros_(self.local[-1].bias)
+
+    def encode(self, context, delta, buttons):
+        memory, hidden, velocity = self.observe(context, delta, buttons)
         acceleration = F.pad(velocity.diff(dim=1), (0, 0, 1, 0))
         trajectory = torch.cat((velocity, velocity.cumsum(1) / HORIZON, acceleration), -1)
         controls = self.condition(torch.cat((hidden, trajectory), -1))
-        return memory.flatten(1, 2), controls, velocity
+        return memory, controls, velocity
 
     def forward(self, context, delta, buttons, forecast):
         memory, controls, velocity = self.encode(context, delta, buttons)
