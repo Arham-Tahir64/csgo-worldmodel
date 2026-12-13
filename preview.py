@@ -18,7 +18,7 @@ from spatial_dreamer import SpatialDreamer
 @torch.inference_mode()
 def dreamer_preview(path, saved, strength, seed):
     dataset = CS2Windows("val", horizon=8)
-    video = saved["model_kind"] in ("video", "video_v3", "video_v4", "video_v5")
+    video = saved["model_kind"] in ("video", "video_v3", "video_v4", "video_v5", "video_v6")
     from video_v3 import evaluation_window
     index = len(dataset) // 2
     sample = evaluation_window(dataset, index, saved) if video else dataset[index]
@@ -73,7 +73,7 @@ def dreamer_preview(path, saved, strength, seed):
 @torch.inference_mode()
 def preview(path, strength=.75, seed=17):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video", "video_v3", "video_v4", "video_v5"):
+    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video", "video_v3", "video_v4", "video_v5", "video_v6"):
         return dreamer_preview(path, saved, strength, seed)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()

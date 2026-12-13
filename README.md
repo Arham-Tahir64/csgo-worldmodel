@@ -117,6 +117,20 @@ At 25k steps V4 improved validation pixel error from 22.29 to 21.63 but reduced 
 
 V5 uses the same cache as V4 and stores both parent models for inference. Use `--v5 --resume` after an interruption. V4 and V5 each compare against the same V3 baseline. The validation figures use seeds 17 and 42 at strength 0.75.
 
+### V6 temporal refinement
+
+V5 restored large-turn accuracy and increased edge strength to 79% of the recording. Frame-to-frame pixel error rose from 18.58 to 19.53. V6 freezes V5 and learns same-location weights for the immediately preceding estimate and the final observation. Angular speed reduces reuse during turns, and predicted displacement limits the influence of the last observation. A temporal difference loss supervises all eight transitions. The experiment aims to reduce temporal error while retaining at least 70% relative edge strength and 75% large-turn sign accuracy.
+
+```powershell
+.\.vae-venv\Scripts\python train_v4.py --v6 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v6.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v6.pt
+.\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v6.pt
+.\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v6.pt
+```
+
+The training command expects the V5 checkpoint and original V4 training cache. Resume with `--v6 --resume`. Run both evaluations with the default seed 17 and with `--seed 42`.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

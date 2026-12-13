@@ -51,7 +51,7 @@ def check_v3(saved, model, baseline, batch, noise):
 def check_video(path=ROOT / "checkpoints/video.pt"):
     data = CS2Windows("val", horizon=HORIZON)
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    required = HISTORY if saved["model_kind"] in ("video_v4", "video_v5") else CONTEXT
+    required = HISTORY if saved["model_kind"] in ("video_v4", "video_v5", "video_v6") else CONTEXT
     extended = []
     for i in torch.linspace(0, len(data) - 1, 64).long().tolist():
         short = data[i]

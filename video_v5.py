@@ -41,11 +41,41 @@ class DetailMixer(nn.Module):
         return mixed + .3 * gain * (mixed - smooth(mixed))
 
 
+class TemporalMixer(nn.Module):
+    """V6 learns how much preceding detail to retain at the same spatial location."""
+    def __init__(self):
+        super().__init__()
+        self.spatial = DetailMixer().requires_grad_(False)
+        self.filter = nn.Sequential(nn.Conv2d(24, 48, 3, padding=1), nn.SiLU(),
+                                    nn.Conv2d(48, 48, 3, padding=1), nn.SiLU(),
+                                    nn.Conv2d(48, 3, 1))
+
+    def forward(self, source, refined, last, delta, velocity):
+        current = self.spatial(source, refined, last, delta, velocity)
+        previous = torch.cat((last, current[:, :-1]), 1)
+        turn = delta[:, -HORIZON:].float()
+        distance = velocity.cumsum(1)
+        excursion = turn.cumsum(1)
+        speed = turn.norm(dim=-1, keepdim=True)
+        angle = excursion.norm(dim=-1, keepdim=True)
+        controls = torch.cat((velocity, distance/HORIZON, turn/10, excursion/90, speed/10, angle/90), -1)
+        fields = controls[..., None, None].expand(-1, -1, -1, *source.shape[-2:])
+        x = torch.cat((current, previous, last.expand_as(current), fields), 2)
+        gates = self.filter(x.flatten(0, 1)).float().sigmoid().unflatten(0, source.shape[:2])
+        short, anchor, gain = gates.split(1, 2)
+        # Disable reuse through turns. Never reindex pixels or look at later predictions.
+        stable = torch.exp(-speed / 3)[..., None, None]
+        near = torch.exp(-angle / 3 - distance.norm(dim=-1, keepdim=True) / 2)[..., None, None]
+        mix = torch.lerp(current, previous, .45 * stable * short)
+        mix = torch.lerp(mix, last, .85 * stable * near * anchor)
+        return mix + stable * (.22 * gain - .1) * (mix - smooth(mix))
+
+
 class VideoV5(VideoV4):
     def __init__(self, saved):
         super().__init__(saved["v4"])
         self.refiner.requires_grad_(False)
-        self.mixer = DetailMixer().cuda()
+        self.mixer = (TemporalMixer() if saved["model_kind"] == "video_v6" else DetailMixer()).cuda()
         self.mixer.load_state_dict(saved["ema"])
 
     @torch.no_grad()
