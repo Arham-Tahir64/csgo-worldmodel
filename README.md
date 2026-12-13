@@ -185,6 +185,23 @@ foreach ($seed in 17,42) {
 
 Run the cache builder once. It stores only the 8×14 intermediate layouts from the frozen model and never uses a future image to generate them. To continue V9 use `train_v8.py --v9 --resume` and set the desired total number of steps.
 
+### V10 temporal layout training
+
+V9 lowered one-second error from 35.50 to 35.06 on the 30 validation clips with at least 100 game units of travel, while mean change magnitude fell from 7.95 to 7.46. V10 starts from V9's moving-average weights at one quarter of the learning rates. It adds losses for signed differences and local change magnitude across all eight future transitions. The sampling architecture and V7 comparison stay fixed.
+
+```powershell
+.\.vae-venv\Scripts\python train_v8.py --v10 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v10.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v10.pt
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v10.pt --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v10.pt --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v8 video-v9 video-v10
+```
+
+V10 uses the same training caches as V9. Continue with `--v10 --resume` and a larger total step count.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

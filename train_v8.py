@@ -8,7 +8,7 @@ import torch
 
 from cache_v4 import CACHE
 from cs2_data import ROOT
-from video_v8 import LayoutDenoiser, MotionDenoiser
+from video_v8 import DENOISERS
 from cache_layout import LAYOUT
 
 
@@ -19,27 +19,32 @@ def train(args):
     torch.manual_seed(83)
     rng = torch.Generator().manual_seed(83)
     saved = torch.load(path if args.resume else args.base, weights_only=True, map_location="cpu")
-    kind = "video_v9" if args.v9 else "video_v8"
-    if saved["model_kind"] != (kind if args.resume else "video_v7"):
-        raise ValueError("Start with V7 or resume the matching checkpoint")
-    v7 = saved["v7"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v4", "ema")}
+    kind = f"video_v{args.version}"
+    source = "video_v9" if args.version == 10 else "video_v7"
+    if saved["model_kind"] != (kind if args.resume else source):
+        raise ValueError(f"Expected {kind if args.resume else source} checkpoint")
+    v7 = saved["v7"] if args.resume or args.version == 10 else {
+        k: saved[k] for k in ("model_kind", "step", "v4", "ema")}
     cache = torch.load(args.cache, map_location="cpu", weights_only=True, mmap=True)
     if cache["parent_hash"] != saved["parent_hash"] or not torch.equal(cache["indices"], saved["indices"]):
         raise ValueError("Use the original V4 cache for this V7 model")
     data = {k: v.cuda() for k, v in cache["tensors"].items() if k != "residual"}
-    if args.v9:
+    if args.version >= 9:
         cache_layout = torch.load(args.layout, map_location="cpu", weights_only=True, mmap=True)
         if (cache_layout["parent_hash"] != saved["parent_hash"]
                 or not torch.equal(cache_layout["indices"], saved["indices"])):
             raise ValueError("Layout cache mismatch")
         layouts, levels = cache_layout["layouts"].cuda(), cache_layout["sigma"].cuda()
-    net = (LayoutDenoiser() if args.v9 else MotionDenoiser()).cuda()
+    net = DENOISERS[kind]().cuda()
     weights = v7["v4"]["ema"]
     net.memory.load_state_dict({k: weights[k] for k in net.memory.state_dict()})
+    if args.version == 10 and not args.resume:
+        net.load_state_dict(saved["ema"])
     avg = deepcopy(net).eval().requires_grad_(False)
+    scale = .25 if args.version == 10 else 1.
     opt = torch.optim.AdamW([
-        dict(params=net.memory.parameters(), lr=3e-5),
-        dict(params=[p for n, p in net.named_parameters() if not n.startswith("memory.")], lr=2e-4)
+        dict(params=net.memory.parameters(), lr=3e-5 * scale),
+        dict(params=[p for n, p in net.named_parameters() if not n.startswith("memory.")], lr=2e-4 * scale)
     ], fused=True)
     start = 0
     if args.resume:
@@ -59,7 +64,7 @@ def train(args):
     for step in range(start+1, args.steps+1):
         idx = torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng).cuda()
         batch = {k: v.index_select(0, idx) for k, v in data.items()}
-        if args.v9:
+        if args.version >= 9:
             level = torch.randint(len(levels), (args.batch_size,), device="cuda")
             batch.update(layout=layouts[idx, level], sigma=levels[level])
         opt.zero_grad(set_to_none=True)
@@ -87,16 +92,20 @@ def train(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, default=ROOT / "checkpoints/video-v7.pt")
+    parser.add_argument("--base", type=Path)
     parser.add_argument("--cache", type=Path, default=CACHE)
-    parser.add_argument("--v9", action="store_true", help="Learn translation corrections on frozen denoising trajectories")
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument("--v9", action="store_const", const=9, dest="version", help="Train layout corrections")
+    versions.add_argument("--v10", action="store_const", const=10, dest="version", help="Train temporal layout changes")
+    parser.set_defaults(version=8)
     parser.add_argument("--layout", type=Path, default=LAYOUT)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--steps", type=int, default=25000)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    args.checkpoint = args.checkpoint or ROOT / "checkpoints" / ("video-v9.pt" if args.v9 else "video-v8.pt")
+    args.base = args.base or ROOT / "checkpoints" / ("video-v9.pt" if args.version == 10 else "video-v7.pt")
+    args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
     if min(args.batch_size, args.steps) < 1:
         parser.error("Steps and batch size must be positive")
     train(args)

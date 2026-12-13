@@ -114,6 +114,9 @@ class LayoutDenoiser(MotionCondition):
         coeff = torch.cat((displacement, distance), -1) / (1. + distance)
         return .65 * (basis * coeff[:, :, None, None, None]).sum(1).tanh()
 
+    def layout_loss(self, pred, target, batch):
+        return F.l1_loss(pred, target)
+
     def objective(self, batch):
         base = batch["coarse"].float().flatten(0, 1)
         cond, velocity = self.prepare(batch["context"].float(), batch["delta"].float(), batch["buttons"])
@@ -121,14 +124,32 @@ class LayoutDenoiser(MotionCondition):
         layout = batch["layout"].float().flatten(0, 1)
         sigma = batch["sigma"].repeat_interleave(HORIZON).reshape(-1, 1, 1, 1)
         pred = layout + self(layout, sigma, base, *cond)
-        return F.l1_loss(pred, target) + .2 * self.movement_loss(velocity, batch["velocity"])
+        return self.layout_loss(pred, target, batch) + .2 * self.movement_loss(velocity, batch["velocity"])
+
+
+class TemporalLayout(LayoutDenoiser):
+    """V10 adds supervision on local changes, including the observation-to-forecast edge."""
+    def layout_loss(self, pred, target, batch):
+        last = F.avg_pool2d(batch["context"][:, -1].float(), 2)
+
+        def changes(x):
+            sequence = x.unflatten(0, (len(last), HORIZON))
+            return torch.cat((last[:, None], sequence), dim=1).diff(dim=1).flatten(0, 1)
+
+        def magnitude(x):
+            # Measure movement across 4x4 layout neighborhoods to penalize localized flicker.
+            return (F.avg_pool2d(x.square().mean(1, keepdim=True), (4, 4), (4, 2)) + 1e-6).sqrt()
+
+        dp, dt = changes(pred), changes(target)
+        return (F.l1_loss(pred, target) + .15 * F.l1_loss(dp, dt)
+                + .4 * F.l1_loss(magnitude(dp), magnitude(dt)))
 
 
 class VideoV8(VideoV5):
     def __init__(self, saved):
         super().__init__(saved["v7"])
         self.requires_grad_(False)
-        self.denoiser = (LayoutDenoiser() if saved["model_kind"] == "video_v9" else MotionDenoiser()).cuda()
+        self.denoiser = DENOISERS[saved["model_kind"]]().cuda()
         self.denoiser.load_state_dict(saved["ema"])
         self.zero_motion = False
         self.reverse_motion = False
@@ -166,3 +187,6 @@ class VideoV8(VideoV5):
         source = (base + strength * residual).reshape(-1, HORIZON, 4, 16, 28)
         refined, velocity = self.refiner(ctx, delta, buttons, source)
         return self.mixer(source, refined, ctx[:, -1:], delta, velocity).flatten(0, 1)
+
+
+DENOISERS = {"video_v8": MotionDenoiser, "video_v9": LayoutDenoiser, "video_v10": TemporalLayout}
