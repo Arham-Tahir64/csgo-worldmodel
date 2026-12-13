@@ -17,12 +17,15 @@ class Attention(nn.Module):
         self.kv = nn.Linear(WIDTH, 2 * WIDTH)
         self.out = nn.Linear(WIDTH, WIDTH)
 
-    def forward(self, queries, memory, causal=False):
+    def forward(self, queries, memory, causal=False, camera=None):
         def heads(x):
             return x.unflatten(-1, (6, 64)).transpose(1, 2)
-        q = heads(self.query(queries))
+        q = self.query(queries)
         k, v = self.kv(memory).chunk(2, -1)
-        x = F.scaled_dot_product_attention(q, heads(k), heads(v), is_causal=causal)
+        if camera is not None:
+            q = q + camera[0]
+            k = k + camera[1]
+        x = F.scaled_dot_product_attention(heads(q), heads(k), heads(v), is_causal=causal)
         return self.out(x.transpose(1, 2).flatten(2))
 
 
@@ -75,14 +78,14 @@ class VideoAdapter(nn.Module):
         controls = torch.cat((angles.sin(), angles.cos(), buttons.float(), self.weapon(ids)), -1)
         return history.flatten(1, 2), controls
 
-    def forward(self, state, images, phase, history, controls):
+    def forward(self, state, images, phase, history, controls, camera=None):
         b, steps = controls.shape[:2]
         phase = torch.cat((phase.sin(), phase.cos()), -1).unflatten(0, (b, steps))
         controls = self.controls(torch.cat((phase, controls), -1))
         features = torch.cat((state, F.pixel_unshuffle(images, 2)), 1)
         x = self.tokens(features.flatten(2).transpose(1, 2)).unflatten(0, (b, steps))
         x = x + self.position[:, :steps] + controls.unsqueeze(2)
-        x = x + self.memory(x.flatten(1, 2), history).reshape_as(x)
+        x = x + self.memory(x.flatten(1, 2), history, camera=camera).reshape_as(x)
         for block in self.blocks:
             x = block(x, controls)
         patches = self.output(x).flatten(0, 1).transpose(1, 2).reshape(b * steps, 16, 8, 14)
@@ -106,12 +109,12 @@ class VideoModel(nn.Module):
             base = condition_batch(self.world, batch)
         return (*base, *self.adapter.prepare(batch))
 
-    def forward(self, noisy, sigma, base, state, horizon, ref, history, controls):
+    def forward(self, noisy, sigma, base, state, horizon, ref, history, controls, camera=None):
         clean = self.decoder(noisy, sigma, base, state, horizon, ref)
         norm = (sigma.square() + self.decoder.data_std ** 2).sqrt()
         images = torch.cat((noisy / norm, base, clean), 1)
         phase = sigma.flatten(1).log() * self.decoder.frequencies
-        correction = self.adapter(state, images, phase, history, controls)
+        correction = self.adapter(state, images, phase, history, controls, camera)
         return clean + (sigma * self.decoder.data_std / norm) * correction
 
     def loss(self, batch, probe):

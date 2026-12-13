@@ -18,16 +18,16 @@ from spatial_dreamer import SpatialDreamer
 @torch.inference_mode()
 def dreamer_preview(path, saved, strength, seed):
     dataset = CS2Windows("val", horizon=8)
-    video = saved["model_kind"] == "video"
+    video = saved["model_kind"] in ("video", "video_v3")
     sample = dataset.window(len(dataset) // 2, extra_context=4 if video else 0)
     batch = default_collate([sample])
     diffusion = saved["model_kind"] == "diffusion"
     if video:
-        from video_model import VideoModel
-        model = VideoModel(saved).eval()
+        from video_v3 import video_comparison
+        model, baseline, parent_label, model_label = video_comparison(saved)
         rng = torch.Generator(device="cuda").manual_seed(seed)
         noise = torch.randn(batch["target"][0].shape, device="cuda", generator=rng)
-        base = model.baseline(batch, noise, strength)
+        base = baseline(batch, noise, strength)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             imagined = model.sample(batch, noise, strength)
     elif diffusion:
@@ -56,7 +56,7 @@ def dreamer_preview(path, saved, strength, seed):
         left = ("Dreamer", pixels[i]) if diffusion else ("Last observed", pixels[0])
         method = "Diffusion" if diffusion else "Imagined"
         if video:
-            left, method = ("Frame diffusion", pixels[i]), "Video"
+            left, method = (parent_label, pixels[i]), model_label
         for j, (title, frame) in enumerate([left,
                 (f"{method} +{125*(i+1)} ms", pixels[len(reference)+i]), ("Decoded recorded target", pixels[-8+i])]):
             draw.text((224*j+5, 5), title, fill="white")
@@ -71,7 +71,7 @@ def dreamer_preview(path, saved, strength, seed):
 @torch.inference_mode()
 def preview(path, strength=.75, seed=17):
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video"):
+    if saved.get("model_kind") in ("dreamer", "spatial", "diffusion", "video", "video_v3"):
         return dreamer_preview(path, saved, strength, seed)
     motion = saved.get("model_kind") == "motion"
     model = (MotionPredictor() if motion else LatentPredictor()).cuda().eval()

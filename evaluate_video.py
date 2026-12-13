@@ -1,4 +1,4 @@
-"""Compare the video adapter and its frozen reference decoder on matched validation clips."""
+"""Compare the video adapter and its parent model on matched validation clips."""
 import argparse
 import json
 from pathlib import Path
@@ -8,8 +8,10 @@ import torch
 from torch.utils.data import default_collate
 
 from cs2_data import CS2Windows, ROOT
+from evaluate_diffusion import metrics as frame_metrics, summarize
 from test_dreamer_detail import OUT, decode, draw_grid, load_vae
-from video_model import CONTEXT, HORIZON, VideoModel
+from video_model import CONTEXT, HORIZON
+from video_v3 import video_comparison
 
 
 def errors(pred, target):
@@ -23,9 +25,7 @@ def errors(pred, target):
 @torch.inference_mode()
 def evaluate(path, seed, strength):
     saved = torch.load(path, weights_only=True, map_location="cpu")
-    if saved["model_kind"] != "video":
-        raise ValueError("Expected a trained video checkpoint")
-    model = VideoModel(saved).eval()
+    model, baseline, parent_label, model_label = video_comparison(saved)
     vae = load_vae()
     data = CS2Windows("val", horizon=HORIZON)
     indices = torch.linspace(0, len(data) - 1, 64).long().tolist()
@@ -33,13 +33,15 @@ def evaluate(path, seed, strength):
     OUT.mkdir(parents=True, exist_ok=True)
     name = f"{path.stem}-{saved['step']}-seed{seed}-strength{strength:g}"
     rows, panels, labels = [], [], []
+    paired_panels = []
+    detail = {"baseline": [], "video": []}
 
     def pixels(z):
         return torch.cat([decode(vae, part) for part in z.split(8)]) * 255
 
     def generate(kind, batch, noise):
         if kind == "baseline":
-            return model.baseline(batch, noise, strength)
+            return baseline(batch, noise, strength)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             return model.sample(batch, noise, strength)
 
@@ -63,10 +65,12 @@ def evaluate(path, seed, strength):
                             true_change=target[i].diff(dim=0).abs().mean().item())
                        for i, j in enumerate(group)]
             frames = {}
+            reversed_frames = {}
             for kind in ("baseline", "video"):
                 prediction = generate(kind, batch, initial)
                 frames[kind] = prediction.unflatten(0, (b, HORIZON))
                 pred = pixels(prediction).unflatten(0, (b, HORIZON))
+                detail[kind].append(frame_metrics(pred.flatten(0, 1) / 255, target.flatten(0, 1) / 255))
                 for metric, values in errors(pred, target).items():
                     for row, value in zip(records, values.tolist()):
                         row[f"{kind}_{metric}"] = value
@@ -80,28 +84,42 @@ def evaluate(path, seed, strength):
                     else:
                         altered = {k: batch[k][turns] for k in ("context", "delta", "buttons", "weapon")}
                         altered["delta"][:, -HORIZON:, 0] *= factor
-                        z = generate(kind, altered, noise[[group[i] for i in turns.tolist()]].flatten(0, 1))
-                        sample = pixels(z[torch.arange(len(turns)) * HORIZON + step[turns]])
+                        same_noise = initial.unflatten(0, (b, HORIZON))[turns].flatten(0, 1)
+                        z = generate(kind, altered, same_noise)
+                        selected = z[torch.arange(len(turns)) * HORIZON + step[turns]]
+                        if label == "reversed":
+                            reversed_frames[kind] = selected
+                        sample = pixels(selected)
                     for i, value in zip(turns.tolist(), (sample - at_peak).abs().mean((1, 2, 3)).tolist()):
                         records[i][f"{kind}_peak_{label}"] = value
-            for i in turns.tolist():
+            for j, i in enumerate(turns.tolist()):
                 if len(panels) < 5:
                     t = step[i].item()
                     panels.append(torch.stack((batch["context"][i, -1].cuda(), frames["baseline"][i, t],
                                                frames["video"][i, t], truth[i, t])))
+                    paired_panels.append(torch.stack((frames["baseline"][i, t], reversed_frames["baseline"][j],
+                                                      frames["video"][i, t], reversed_frames["video"][j],
+                                                      truth[i, t])))
                     labels.append(f"Window {records[i]['index']}  |  +{125*(t+1)} ms  |  {peak[i]:.0f} deg turn")
             rows.extend(records)
     rows.sort(key=lambda r: r["index"])
     metrics = {k: mean(r[k] for r in rows if k in r) for k in sorted(set().union(*rows))
                if k.startswith(("baseline_", "video_", "true_"))}
+    for kind, values in detail.items():
+        summary = summarize(values)
+        for key in ("relative_edge", "gradient_cosine", "gradient_mae"):
+            metrics[f"{kind}_{key}"] = summary[key]
     result = dict(step=saved["step"], seed=seed, strength=strength, windows=len(rows),
+                  baseline=parent_label, video=model_label,
                   short_context=sum(r["context"] < CONTEXT for r in rows),
                   turns=sum(r["peak_yaw"] >= 30 for r in rows), metrics=metrics)
     print(json.dumps(result, indent=2))
     (OUT / f"{name}.json").write_text(json.dumps(dict(**result, rows=rows), indent=2, allow_nan=False))
     if panels:
-        draw_grid(vae, panels, ["Last observed", "Frame diffusion", "Video", "Decoded target"],
+        draw_grid(vae, panels, ["Last observed", parent_label, model_label, "Decoded target"],
                   f"{name}.png", labels)
+        draw_grid(vae, paired_panels, [parent_label, parent_label + " reversed", model_label,
+                                      model_label + " reversed", "Decoded target"], f"{name}-yaw.png", labels)
     print(f"Peak allocated {torch.cuda.max_memory_allocated()/2**20:.0f} MiB")
 
 

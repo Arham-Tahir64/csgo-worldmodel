@@ -87,8 +87,8 @@ def frozen_dreamer(weights):
     return model.cuda().eval().requires_grad_(False)
 
 
-@torch.no_grad()
 def condition_batch(model, batch):
+    """The reference models are frozen. V3 also uses this path to train dynamics."""
     context = batch["context"].cuda().float()
     actions = model.actions(*(batch[k].cuda() for k in ("delta", "buttons", "weapon")))
     states = model.imagine_states(context, actions)

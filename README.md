@@ -59,6 +59,33 @@ The GIF shows frame diffusion, video diffusion and the decoded recorded target. 
 
 Errors use a 0–255 pixel scale. Compare frame-to-frame error (delta_mae) with motion magnitude (change) because a model can reduce error by moving too little. For turns of at least 30 degrees, the evaluator also zeros and reverses future yaw while holding everything else fixed. Compare recorded and reversed error at the point of maximum cumulative turn. Similar scores give little evidence that the model follows turn direction.
 
+### V3 camera attention and paired turns
+
+V3 starts from the moving-average weights in `data/checkpoints/video.pt`. It saves a separate `video-v3.pt` and embeds the original V2 inference weights for matched comparisons. The V3 step counter starts at zero. A new run needs the training latent cache and a V2 checkpoint. It reuses the turn probe stored in V2.
+
+- Camera attention learns from each patch's position and the accumulated yaw and pitch relative to the last observation. These features change the attention queries and keys. The model never moves the patch coordinates, warps frames or uses future poses.
+- For turn-focused examples, the model also denoises the same initial noise twice at the first diffusion noise level. The second pass reverses only future yaw. A margin loss encourages the recorded controls to match the target's coarse latent layout more closely. It downweights turns close to 0 or 180 degrees where opposite directions can give the same orientation.
+- The video adapter trains at 5e-5, the new camera layers at 2e-4, and Dreamer's control embedding, recurrent gates, candidate and prior at 1e-5. The observation encoder, posterior, spatial decoder, reference diffusion network and turn probe stay frozen. Training uses BF16 for attention and full precision for recurrent updates.
+
+Start a new run from V2 with the following command. An existing V3 checkpoint is protected against accidental replacement.
+
+```powershell
+.\.vae-venv\Scripts\python train_video.py --v3 --steps 5000 --batch-size 4
+```
+
+For an existing run, use `--v3 --resume --steps 10000` to reach 10,000 V3 updates in total. To train an independent variant, supply a different `--checkpoint` path. The default model has 12,393,800 trainable parameters. Reduce the batch size to two if other applications need GPU memory.
+
+```powershell
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v3.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v3.pt
+.\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v3.pt
+.\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v3.pt
+```
+
+Run the GPU checks one at a time on an 8 GB card. The preview columns show V2, V3 and the decoded recording. In `evaluate_video.py` the JSON fields starting with `baseline_` refer to the embedded V2 checkpoint and `video_` refers to V3. The 64-window test compares pixel errors at the same ticks with matched noise. Its 30-degree threshold applies to cumulative yaw. The `-yaw.png` grid shows the recorded and reversed controls side by side. Compare relative edge strength with gradient cosine to see whether detail lands in the right place.
+
+`evaluate_turns.py` uses 256 validation windows and scores individual transitions at 5 and 30 degrees. It counts how often the probe detects the requested sign under recorded controls, reversed controls and both on the same example. Neutral predictions count as misses. The probe also supplies a training loss, so use these counts alongside the pixel metrics and visual examples. Both tests cover a single held-out match. For a smaller evaluation batch use `evaluate_turns.py --batch-size 2`.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

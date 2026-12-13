@@ -1,13 +1,53 @@
 """GPU smoke checks for the cached video checkpoint and validation data."""
+import argparse
+from pathlib import Path
+
 import torch
 from torch.utils.data import default_collate
 
 from cs2_data import CS2Windows, ROOT
-from video_model import CONTEXT, HORIZON, VideoModel
+from video_model import CONTEXT, HORIZON
+from video_v3 import VideoV3, paired_inputs, ranking_loss, video_comparison
+
+
+def check_v3(saved, model, baseline, batch, noise):
+    # A fresh upgrade must start at the exact V2 prediction.
+    fresh = VideoV3(saved["parent"]).eval()
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        torch.testing.assert_close(fresh.sample(batch, noise), baseline(batch, noise, .75))
+    assert not any(p.requires_grad for p in model.decoder.parameters())
+    for module in (model.world.posterior, model.world.encoder, model.world.decoder):
+        assert not any(p.requires_grad for p in module.parameters())
+    for name in ("prior", "control", "proposal", "gates"):
+        key = name + (".0.weight" if name == "control" else ".weight")
+        assert not torch.equal(saved["train_world"][key], saved["parent"]["world"][key])
+    assert model.adapter.camera.query.weight.abs().sum() > 0
+    assert model.adapter.camera.key.weight.abs().sum() > 0
+    pair = paired_inputs(batch, 2)
+    assert set(pair) == {"context", "delta", "buttons", "weapon"}
+    for key in pair:
+        torch.testing.assert_close(pair[key][:2], batch[key])
+        expected = batch[key].clone()
+        if key == "delta":
+            expected[:, -HORIZON:, 0].neg_()
+        torch.testing.assert_close(pair[key][2:], expected)
+    zeros = torch.zeros_like(batch["target"], dtype=torch.float32)
+    yaw = torch.zeros(2, HORIZON)
+    assert ranking_loss(zeros+1, zeros, zeros, yaw) == 0
+    yaw[:, 0] = 45
+    assert ranking_loss(zeros, zeros+1, zeros, yaw) < ranking_loss(zeros+1, zeros, zeros, yaw)
+
+    def check_noise(_, args):
+        recorded, reversed_yaw = args[0].chunk(2)
+        torch.testing.assert_close(recorded, reversed_yaw, rtol=0, atol=0)
+
+    with model.register_forward_pre_hook(check_noise), torch.autocast("cuda", dtype=torch.bfloat16):
+        assert torch.isfinite(model.contrast(batch))
+    print("Passed V2 initialization, trainable dynamics, camera weights and paired ranking checks")
 
 
 @torch.inference_mode()
-def check_video():
+def check_video(path=ROOT / "checkpoints/video.pt"):
     data = CS2Windows("val", horizon=HORIZON)
     extended = []
     for i in torch.linspace(0, len(data) - 1, 64).long().tolist():
@@ -20,12 +60,14 @@ def check_video():
             extended.append(long)
     assert extended and len(data.window(0, extra_context=4)["context"]) == data.context
     batch = default_collate(extended[:2])
-    saved = torch.load(ROOT / "checkpoints/video.pt", map_location="cpu", weights_only=True)
-    model = VideoModel(saved).eval()
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    model, baseline, _, _ = video_comparison(saved)
     noise = torch.randn(batch["target"].flatten(0, 1).shape, device="cuda",
                         generator=torch.Generator(device="cuda").manual_seed(17))
     # Inference must work without any recorded future images or poses.
     inputs = {k: batch[k] for k in ("context", "delta", "buttons", "weapon")}
+    if saved["model_kind"] == "video_v3":
+        check_v3(saved, model, baseline, batch, noise)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         original = model.sample(batch, noise)
         assert torch.isfinite(original).all()
@@ -44,4 +86,6 @@ def check_video():
 
 
 if __name__ == "__main__":
-    check_video()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video.pt")
+    check_video(parser.parse_args().checkpoint)
