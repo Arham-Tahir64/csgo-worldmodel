@@ -103,6 +103,20 @@ Use the CUDA environment with torchvision matching PyTorch (tested with torch 2.
 
 Skip cache creation if the matching cache exists. Use `--resume` with the same training command after an interruption. Checkpoints include the frozen parent and optimizer, with the moving average used for inference. Repeat both evaluations with `--seed 42` for a second noise draw. Compare V3 and V4 with matching noise. Smaller position error is better, in game units after one second. The zero-motion error equals `true_distance`. Inspect edge alignment, motion and turn accuracy alongside pixel error. The test split stays unused during development.
 
+### V5 motion-aware mixing
+
+At 25k steps V4 improved validation pixel error from 22.29 to 21.63 but reduced large-turn sign accuracy from 79.9% to 29.3%. V5 keeps the original V3 and V4 weights fixed and learns separate local weights for coarse scene layout and fine detail. The maximum contribution of V4 decreases with angular speed and accumulated camera rotation. A third output controls detail gain. Training matches local contrast and frame-to-frame motion magnitude alongside the latent error. No geometric transforms are used.
+
+```powershell
+.\.vae-venv\Scripts\python train_v4.py --v5 --steps 25000
+.\.vae-venv\Scripts\python test_video.py --checkpoint data/checkpoints/video-v5.pt
+.\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v5.pt
+.\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v5.pt
+.\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v5.pt
+```
+
+V5 uses the same cache as V4 and stores both parent models for inference. Use `--v5 --resume` after an interruption. V4 and V5 each compare against the same V3 baseline. The validation figures use seeds 17 and 42 at strength 0.75.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

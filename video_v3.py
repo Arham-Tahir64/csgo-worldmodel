@@ -106,7 +106,7 @@ class VideoV3(VideoModel):
 
 def evaluation_window(data, index, saved):
     """Keep target ticks fixed. Only prepend contiguous observations from this round."""
-    if saved["model_kind"] == "video_v4":
+    if saved["model_kind"] in ("video_v4", "video_v5"):
         from video_v4 import HISTORY
         long = data.window(index, extra_context=HISTORY-data.context)
         if len(long["context"]) == HISTORY:
@@ -116,6 +116,10 @@ def evaluation_window(data, index, saved):
 
 def video_comparison(saved):
     """Return the evaluated model and its exact parent sampler at the original precision."""
+    if saved["model_kind"] == "video_v5":
+        from video_v5 import VideoV5
+        model = VideoV5(saved).eval()
+        return model, model.baseline, f"V3 step {saved['v4']['parent']['step']}", "V5"
     if saved["model_kind"] == "video_v4":
         from video_v4 import VideoV4
         model = VideoV4(saved).eval()

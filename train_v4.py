@@ -11,6 +11,7 @@ from torch.nn import functional as F
 from cache_v4 import BASE, CACHE, digest
 from cs2_data import ROOT
 from video_v4 import Refinement
+from video_v5 import DetailMixer
 
 
 class Perceptual(nn.Module):
@@ -56,6 +57,20 @@ def objective(net, data, strength, perceptual=None, frame=0):
     return loss
 
 
+def mixer_objective(net, refiner, data, strength):
+    """Preserve contrast and motion energy while keeping the output spatially accurate."""
+    source = data["coarse"].float() + strength * data["residual"].float()
+    context, delta = data["context"].float(), data["delta"].float()
+    with torch.no_grad():
+        refined, velocity = refiner(context, delta, data["buttons"], source)
+    pred = net(source, refined, context[:, -1:], delta, velocity)
+    target = data["target"].float()
+    def motion_energy(x):
+        return (x.diff(dim=1).square().mean((2, 3, 4)) + 1e-6).sqrt()
+    return (F.l1_loss(pred, target) + .85 * F.l1_loss(contrast(pred), contrast(target))
+            + .25 * F.l1_loss(motion_energy(pred), motion_energy(target)))
+
+
 def train(args):
     path = args.checkpoint
     if path.exists() and not args.resume:
@@ -63,10 +78,14 @@ def train(args):
     torch.manual_seed(71)
     rng = torch.Generator().manual_seed(71)
     saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
-    expected = "video_v4" if args.resume else "video_v3"
+    kind = "video_v5" if args.v5 else "video_v4"
+    expected = kind if args.resume else ("video_v4" if args.v5 else "video_v3")
     if saved["model_kind"] != expected:
         raise ValueError(f"Expected {expected} weights")
-    if args.resume:
+    if args.v5:
+        v4 = saved["v4"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "parent", "ema")}
+        sha = saved["parent_hash"]
+    elif args.resume:
         parent, sha = saved["parent"], saved["parent_hash"]
     else:
         parent = {k: saved[k] for k in ("model_kind", "step", "parent", "ema", "world")}
@@ -77,12 +96,17 @@ def train(args):
     cache = torch.load(args.cache, map_location="cpu", weights_only=True, mmap=True)
     if cache["parent_hash"] != sha:
         raise ValueError("Training cache was prepared with different V3 weights")
-    if args.resume and not torch.equal(cache["indices"], saved["indices"]):
+    if (args.resume or args.v5) and not torch.equal(cache["indices"], saved["indices"]):
         raise ValueError("Training windows changed")
     tensors = {k: x.cuda() for k, x in cache["tensors"].items()}
-    net = Refinement().cuda()
+    if args.v5:
+        refiner = Refinement().cuda().eval().requires_grad_(False)
+        refiner.load_state_dict(v4["ema"])
+        net = DetailMixer().cuda()
+    else:
+        net = Refinement().cuda()
+        features = Perceptual()
     ema = deepcopy(net).eval().requires_grad_(False)
-    features = Perceptual()
     opt = torch.optim.AdamW(net.parameters(), lr=2e-4, fused=True)
     if args.resume:
         net.load_state_dict(saved["model"])
@@ -103,9 +127,12 @@ def train(args):
         strength = torch.rand(args.batch_size, 1, 1, 1, 1, device="cuda") * .25 + .75
         opt.zero_grad(set_to_none=True)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            # Stagger VAE work and cycle through all future times.
-            loss = objective(net, batch, strength, features if (step-1) % 16 == 0 else None,
-                             ((step-1) // 16) % 8)
+            if args.v5:
+                loss = mixer_objective(net, refiner, batch, strength)
+            else:
+                # Stagger VAE work and cycle through all future times.
+                loss = objective(net, batch, strength, features if (step-1) % 16 == 0 else None,
+                                 ((step-1) // 16) % 8)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
         opt.step()
@@ -120,10 +147,11 @@ def train(args):
             running.zero_()
             last = step
         if step % 1000 == 0 or step == args.steps:
-            state = dict(model_kind="video_v4", step=step, parent=parent, parent_hash=sha,
+            state = dict(model_kind=kind, step=step, parent_hash=sha,
                          indices=cache["indices"], probe=saved["probe"], model=net.state_dict(),
                          ema=ema.state_dict(), optimizer=opt.state_dict(), sampler=rng.get_state(),
                          cuda_rng=torch.cuda.get_rng_state())
+            state.update({"v4": v4} if args.v5 else {"parent": parent})
             tmp = path.with_name(path.name + ".tmp")
             torch.save(state, tmp)
             tmp.replace(path)
@@ -131,13 +159,16 @@ def train(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, default=BASE)
+    parser.add_argument("--v5", action="store_true", help="Train a motion-aware mixer with frozen V3 and V4")
+    parser.add_argument("--base", type=Path)
     parser.add_argument("--cache", type=Path, default=CACHE)
-    parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints/video-v4.pt")
+    parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--steps", type=int, default=25000)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
+    args.base = args.base or (ROOT / "checkpoints/video-v4.pt" if args.v5 else BASE)
+    args.checkpoint = args.checkpoint or ROOT / "checkpoints" / ("video-v5.pt" if args.v5 else "video-v4.pt")
     if min(args.batch_size, args.steps) < 1:
         parser.error("Steps and batch size must be positive")
     train(args)
