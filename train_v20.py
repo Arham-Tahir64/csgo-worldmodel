@@ -18,13 +18,13 @@ def inputs(b):
                 buttons=b["buttons"][:, -8:], weapon=b["weapon"][:, -8:])
 
 
-def dataset():
+def dataset(get_inputs=inputs):
     ds = CS2Windows("train", context=16, horizon=8)
     indices, groups = balanced(ds, 8192)
     tensors = {}
     for start in range(0, len(indices), 256):
         b = default_collate([ds[i] for i in indices[start:start+256].tolist()])
-        for key, v in dict(**inputs(b), target=b["target"]).items():
+        for key, v in dict(**get_inputs(b), target=b["target"]).items():
             if key not in tensors:
                 tensors[key] = torch.empty(len(indices), *v.shape[1:], device="cuda", dtype=v.dtype)
             tensors[key][start:start+len(v)].copy_(v)
@@ -32,8 +32,8 @@ def dataset():
     return indices, tensors
 
 
-def checkpoint(arm, seed):
-    return ROOT/f"checkpoints/video-v20-{arm}-{seed}.pt"
+def checkpoint(arm, seed, version=20):
+    return ROOT/f"checkpoints/video-v{version}-{arm}-{seed}.pt"
 
 
 def diagnostic(model, val):
@@ -48,13 +48,13 @@ def diagnostic(model, val):
     return dict(latent=torch.cat(errors).mean(0).tolist(), history_grad=torch.stack(norms).tolist())
 
 
-def train(arm, args, indices, data, val):
-    path = checkpoint(arm, args.seed)
+def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20):
+    path = checkpoint(arm, args.seed, version)
     if path.exists() and not args.resume:
         raise FileExistsError(path)
     torch.manual_seed(args.seed)
     rng = torch.Generator().manual_seed(args.seed)
-    net = ContinuousWorld().cuda()
+    net = factory().cuda()
     ema = deepcopy(net).eval()
     opt = torch.optim.AdamW(net.parameters(), lr=.0003, fused=True)
     start, curve = 0, []
@@ -114,10 +114,10 @@ def train(arm, args, indices, data, val):
                   round(row["seconds"], 1), "s", row["reserved"], "MiB", flush=True)
             running.zero_()
             last = step
-            (OUT/f"v20-{arm}-{args.seed}.json").write_text(json.dumps(curve, indent=2, allow_nan=False))
+            (OUT/f"v{version}-{arm}-{args.seed}.json").write_text(json.dumps(curve, indent=2, allow_nan=False))
         if step % 2500 == 0 or step == args.steps:
             tmp = path.with_suffix(".pt.tmp")
-            torch.save(dict(model_kind="video_v20", arm=arm, step=step, seed=args.seed, indices=indices,
+            torch.save(dict(model_kind=f"video_v{version}", arm=arm, step=step, seed=args.seed, indices=indices,
                             model=net.state_dict(), ema=ema.state_dict(), optimizer=opt.state_dict(),
                             sampler=rng.get_state(), curve=curve, parameters=count,
                             revision=REVISION, vae=VAE_REVISION), tmp)

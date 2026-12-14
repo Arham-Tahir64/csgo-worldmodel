@@ -29,7 +29,7 @@ def load_models(seed):
 
 
 @torch.no_grad()
-def turns(probe, models, get_inputs):
+def turns(probe, models, get_inputs, timed=False):
     ds, ids = panel(256, 8)
     results = {name: [] for name in models}
     for part in range(0, len(ids), 8):
@@ -44,6 +44,9 @@ def turns(probe, models, get_inputs):
         real = read(b["target"].cuda())
         reverse = dict(x, delta=x["delta"].clone())
         reverse["delta"][:, :, 0].neg_()
+        if timed:
+            reverse["buttons"] = x["buttons"].clone()
+            reverse["buttons"][:, :, 40::2].neg_()
         for key, net in models.items():
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 pred, flipped = net(**x), net(**reverse)
@@ -53,14 +56,14 @@ def turns(probe, models, get_inputs):
 
 
 @torch.no_grad()
-def evaluate(models, provenance, name, get_inputs=inputs):
+def evaluate(models, provenance, name, get_inputs=inputs, timed=False):
     path = ROOT/"checkpoints/video-v15.pt"
     saved = torch.load(path, weights_only=True, map_location="cpu")
     ref = video_comparison(saved)[0]
     probe = TurnProbe().cuda().eval()
     probe.load_state_dict(saved["probe"])
     provenance["v15"] = dict(step=saved["step"], sha=digest(path))
-    direction = turns(probe, models, get_inputs)
+    direction = turns(probe, models, get_inputs, timed)
     print(direction, flush=True)
     (OUT/(name+"-controls.json")).write_text(json.dumps(dict(turns=direction, weights=provenance), indent=2))
 

@@ -4,6 +4,7 @@ import unittest
 import torch
 
 from video_v20 import ContinuousWorld
+from experiment_v21 import TimedWorld, ARMS
 
 
 class TestWorld(unittest.TestCase):
@@ -32,6 +33,25 @@ class TestWorld(unittest.TestCase):
             for p in self.model.parameters():
                 self.assertIsNotNone(p.grad)
                 self.assertTrue(torch.isfinite(p.grad).all())
+
+    def test_timing(self):
+        b = dict(self.b, buttons=torch.randn(2, 8, 48))
+        later = dict(b, buttons=b["buttons"].clone())
+        later["buttons"][:, 5:, 12:] *= -1
+        for arm in ARMS:
+            torch.manual_seed(20)
+            net = TimedWorld(arm)
+            z = net(**b)
+            if arm == "aggregate":
+                first = z.detach()
+            torch.testing.assert_close(z, first, rtol=0, atol=0)
+            z.abs().mean().backward()
+            self.assertGreater(float(net.timing.weight.grad.norm()), 0)
+            with torch.no_grad():
+                net.timing.weight.normal_(std=.1)
+                a, c = net(**b), net(**later)
+                torch.testing.assert_close(a[:, :5], c[:, :5], rtol=0, atol=0)
+                self.assertEqual(torch.equal(a[:, 5:], c[:, 5:]), arm == "aggregate")
 
 
 if __name__ == "__main__":
