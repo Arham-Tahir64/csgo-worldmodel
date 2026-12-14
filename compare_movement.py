@@ -9,11 +9,12 @@ from cs2_data import CACHE, ROOT
 OUT = ROOT/"audit/spatial-dreamer"
 
 
-def summarize(versions):
+def summarize(versions, *, confirmation=False):
     keys = {x["key"]: x["round"] for x in json.loads((CACHE/"index.json").read_text())}
     data = {}
-    for v in versions:
-        result = json.loads((OUT/f"v{v}-27-5000.json").read_text())
+    files = ["motion-confirmation.json"] if confirmation else [f"v{v}-27-5000.json" for v in versions]
+    for filename in files:
+        result = json.loads((OUT/filename).read_text())
         rows = sorted(result["rows"], key=lambda r: r["index"])
         identity = [(r["index"], r["key"]) for r in rows]
         if data:
@@ -46,7 +47,8 @@ def summarize(versions):
         print(arm, {k: round(v["mean"], 4) for k, v in summary[arm].items()})
         print("vs V25", {k: np.round(summary[arm][k]["interval"], 4).tolist()
                          for k in ("change", "internal", "magnitude_error")})
-    path = OUT/("movement-stats-"+"-".join(map(str, versions))+".json")
+    tag = "confirmation" if confirmation else "-".join(map(str, versions))
+    path = OUT/("movement-stats-"+tag+".json")
     path.write_text(json.dumps(summary, indent=2, allow_nan=False))
 
 

@@ -20,7 +20,7 @@ def checkpoint_set(versions):
     for version, arm in versions:
         path = BASE if version == 25 else checkpoint(arm, 27, version)
         saved = torch.load(path, weights_only=True, map_location="cpu")
-        if version in (29, 30):
+        if version in (29, 30, 31):
             assert saved["parent"] == digest(checkpoint("joint", 27, 28))
         elif version != 25:
             assert saved["parent"] == digest(BASE)
@@ -113,10 +113,13 @@ if __name__ == "__main__":
     parser.add_argument("--index", type=int, default=5352)
     parser.add_argument("--v29", choices=("calibration", "relations"))
     parser.add_argument("--v30", action="store_true")
+    parser.add_argument("--v31", action="store_true")
     args = parser.parse_args()
     versions = [(25, "distribution"), (27, "motion"), (28, "joint")]
     if args.v29:
         versions.append((29, args.v29))
     if args.v30:
         versions.append((30, "focused"))
+    if args.v31:
+        versions.append((31, "steady"))
     review(versions, args.index)

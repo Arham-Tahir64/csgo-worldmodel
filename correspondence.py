@@ -25,7 +25,7 @@ def relation_loss(pred, real, weights=None):
     return loss*.25
 
 
-def action_objective(net, b, target, *, relations, reference=None):
+def action_objective(net, b, target, *, relations, reference=None, steady=None):
     from motion_v27 import sequence_loss
     pred, state, initial = net.rollout(**b)
     anchor = b["context"][:, -1:].float()
@@ -44,6 +44,15 @@ def action_objective(net, b, target, *, relations, reference=None):
             teacher = reference(**b)
         deviation = (pred-teacher).abs().mean((2, 3, 4))
         loss = loss+.35*((1-weights)*deviation).mean()
+    if steady is not None:
+        # Only training sees which target regions actually stayed still.
+        with torch.no_grad():
+            stable = steady(**b)
+            quiet = torch.exp(-6*t)
+        def temporal(z):
+            return torch.cat((anchor, z), 1).diff(dim=1)
+        err = (temporal(pred)-temporal(stable)).abs().mean(2)
+        loss = loss+1.2*(quiet*F.avg_pool2d(err, 2)).mean()
     if not relations:
         return loss
 

@@ -20,7 +20,7 @@ def panel(n=64, context=4):
     return ds, torch.linspace(0, len(ds)-1, n).long().tolist()
 
 
-def reserve():
+def reserve(*, motion=False):
     """Exclude old targets plus four frames on either side, per POV."""
     used = {}
     for ds, ids in (panel(), panel(256, 8)):
@@ -42,16 +42,23 @@ def reserve():
     for i in ids.tolist():
         b = ds[i]
         used.setdefault(b["key"], set()).update(b["frame"][-8:].tolist())
+    if motion:
+        reserved = json.loads((OUT/"reserved-512.json").read_text())
+        for row in reserved["windows"]:
+            b = ds[row["index"]]
+            assert b["key"] == row["key"] and int(b["tick"][-8]) == row["tick"]
+            used.setdefault(b["key"], set()).update(b["frame"][-8:].tolist())
 
-    rng = np.random.default_rng(190)
+    rng = np.random.default_rng(3127 if motion else 190)
     selected, taken = [], {}
     for key, _, _ in ds.clips:
         with np.load(CACHE/"val"/key/"labels.npz") as data:
             hits = np.flatnonzero(np.isin(data["frame"], list(used.get(key, ()))))
         taken[key] = set((hits[:, None]+np.arange(-4, 5)).ravel().tolist())
-    for g in range(3, -1, -1):
+    for g in ([None] if motion else range(3, -1, -1)):
         count = 0
-        for i in rng.permutation(np.flatnonzero(groups == g)).tolist():
+        candidates = np.arange(len(ds)) if motion else np.flatnonzero(groups == g)
+        for i in rng.permutation(candidates).tolist():
             b = ds[i]
             key = b["key"]
             # Use contiguous cache indices even when source frame numbers skip.
@@ -60,18 +67,19 @@ def reserve():
             if any(t in taken[key] for t in range(start, start+8)):
                 continue
             taken[key].update(range(start, start+8))
-            selected.append(dict(index=i, key=key, tick=int(b["tick"][-8]), group=g))
+            selected.append(dict(index=i, key=key, tick=int(b["tick"][-8]), group=int(groups[i])))
             count += 1
             if count == 128:
                 break
         if count < 128:
             raise ValueError((g, count))
     result = json.dumps(dict(revision=REVISION, vae=VAE_REVISION, windows=selected), indent=2)
-    path = OUT/"reserved-512.json"
+    path = OUT/("motion-128.json" if motion else "reserved-512.json")
     if path.exists() and path.read_text() != result:
         raise ValueError("The locked sample has changed")
     path.write_text(result)
     print(path, len(selected), flush=True)
+    return selected
 
 
 def validation():
@@ -90,11 +98,12 @@ def validation():
 
 
 @torch.no_grad()
-def measure(vae, forecasts, name, extra=None):
+def measure(vae, forecasts, name, extra=None, show=None):
     def pixels(z):
         return torch.cat([decode(vae, x) for x in z.flatten(0, 1).split(8)]).unflatten(0, z.shape[:2])*255
 
-    show = panel()[1][::10]
+    if show is None:
+        show = panel()[1][::10]
     records, grid, labels = [], [], []
     for b, predictions in forecasts:
         truth = b["target"].cuda().float()
