@@ -188,10 +188,15 @@ class VideoV8(VideoV5):
         return predict, base, ctx, delta, buttons, motion
 
     @torch.no_grad()
-    def forecast(self, batch, noise, strength=.75, transition=None):
+    def diffuse(self, batch, noise, strength=.75, transition=None):
         predict, base, ctx, delta, buttons, motion = self.prepare_sampler(batch, transition)
         residual = euler_residual(predict, noise, (), steps=8)
         source = (base + strength * residual).reshape(-1, HORIZON, 4, 16, 28)
+        return source, ctx, delta, buttons, motion
+
+    @torch.no_grad()
+    def forecast(self, batch, noise, strength=.75, transition=None):
+        source, ctx, delta, buttons, motion = self.diffuse(batch, noise, strength, transition)
         refined, velocity = self.refiner(ctx, delta, buttons, source)
         inputs = (source, refined, ctx[:, -1:], delta, velocity)
         return self.mixer(*inputs), inputs, motion

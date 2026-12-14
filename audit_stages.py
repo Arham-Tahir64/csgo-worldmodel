@@ -19,7 +19,7 @@ from video_v4 import HORIZON
 def audit(checkpoint, seed):
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     model, _, _, name = video_comparison(saved)
-    if not hasattr(model, "dynamics") or hasattr(model, "blend"):
+    if not hasattr(model, "dynamics") or hasattr(model, "blend") or hasattr(model, "detail"):
         raise ValueError("Expected a V13–V16 recurrent checkpoint")
     vae = load_vae()
     data = CS2Windows("val", horizon=HORIZON)

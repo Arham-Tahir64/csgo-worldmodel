@@ -6,6 +6,7 @@ from torch.nn import functional as F
 from video_v4 import HORIZON
 from video_v5 import smooth
 from video_v8 import VideoV8
+from video_v18 import DetailEDM, detail_noise
 
 
 class Dynamics(nn.Module):
@@ -117,11 +118,15 @@ class RecurrentVideo(VideoV8):
     def __init__(self, saved):
         super().__init__(saved["v10"])
         self.requires_grad_(False)
-        if saved["model_kind"] == "video_v17":
+        if saved["model_kind"] in ("video_v17", "video_v18"):
             self.dynamics = BandDynamics().cuda().requires_grad_(False)
             self.dynamics.load_state_dict(saved["v15_ema"])
-            self.blend = FilterBlend().cuda()
-            self.blend.load_state_dict(saved["ema"])
+            if saved["model_kind"] == "video_v18":
+                self.detail = DetailEDM().cuda()
+                self.detail.load_state_dict(saved["ema"])
+            else:
+                self.blend = FilterBlend().cuda()
+                self.blend.load_state_dict(saved["ema"])
         else:
             self.dynamics = DYNAMICS[saved["model_kind"]]().cuda()
             self.dynamics.load_state_dict(saved["ema"])
@@ -150,6 +155,9 @@ class RecurrentVideo(VideoV8):
 
     @torch.no_grad()
     def sample(self, batch, noise, strength=.75):
+        if hasattr(self, "detail"):
+            source, ctx, delta, _, velocity = self.diffuse(batch, noise, strength, self.recurrent_base)
+            return self.detail(source, ctx[:, -1], velocity, delta[:, -HORIZON:], detail_noise(noise))
         filtered, inputs, velocity = self.forecast(batch, noise, strength, transition=self.recurrent_base)
         if hasattr(self, "blend"):
             filtered = self.blend(inputs[0], filtered, inputs[2][:, 0], velocity, inputs[3][:, -HORIZON:])

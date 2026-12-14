@@ -294,6 +294,12 @@ V17 learns separate weights for scene layout and local detail from paired V15 fo
 
 Use the V13 validation and preview commands with `data/checkpoints/video-v17.pt`. Run `compare_video.py video-v15 video-v17` and `preview_recurrent.py 15 17` for a matched comparison with V10.
 
+### V18 detail diffusion
+
+V18 runs the V15 recurrent and diffusion stages and bypasses the old spatial and temporal filters. A three-step residual denoiser reads the current and two preceding estimates. It only predicts deviations within 2×2 latent tiles. A final projection after bounding removes each tile's mean. V10's frozen filters are still available for paired evaluation and older checkpoints.
+
+Reuse `cache_v17.py`'s outputs and run `train_v13.py --version 18 --steps 25000`. Follow the V13 validation loop on `data/checkpoints/video-v18.pt`. The evaluator also decodes the input to the new detail network as a control. For each clip, detail noise is seeded from its first original noise value to preserve evaluation pairing under batch regrouping and control changes.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

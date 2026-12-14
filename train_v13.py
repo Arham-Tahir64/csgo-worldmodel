@@ -13,6 +13,7 @@ from cache_v17 import BASE as V15, PAIRS
 from cs2_data import CS2Windows, ROOT
 from video_v4 import HISTORY, HORIZON
 from video_v13 import DYNAMICS, FilterBlend, RecurrentVideo
+from video_v18 import DetailEDM
 
 
 def train(args):
@@ -22,7 +23,8 @@ def train(args):
     torch.manual_seed(131)
     rng = torch.Generator().manual_seed(131)
     saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
-    blend = args.version == 17
+    blend = args.version in (17, 18)
+    detail = args.version == 18
     source_kind = "video_v15" if blend else "video_v10"
     if saved["model_kind"] != (args.kind if args.resume else source_kind):
         raise ValueError("Unexpected checkpoint version")
@@ -36,7 +38,13 @@ def train(args):
         raise ValueError("Mismatched forecast cache or training indices")
     parent = saved["v10"] if args.resume or blend else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
     data = {k: x.cuda() for k, x in cache["tensors"].items()}
-    net = FilterBlend().cuda() if blend else DYNAMICS[args.kind]().cuda()
+    net = (DetailEDM() if detail else FilterBlend() if blend else DYNAMICS[args.kind]()).cuda()
+    if detail:
+        noise_rng = torch.Generator(device="cuda").manual_seed(181)
+        if args.resume:
+            noise_rng.set_state(saved["noise_rng"])
+        eps = torch.zeros(args.batch_size*HORIZON, 4, 16, 28, device="cuda")
+        level = torch.ones(len(eps), 1, 1, 1, device="cuda")
     coupled = args.version == 16
     if coupled:
         source = saved if args.resume else torch.load(args.init, map_location="cpu", weights_only=True)
@@ -70,8 +78,11 @@ def train(args):
         opt.zero_grad(set_to_none=True)
         b = {k: x.index_select(0, index).float() for k, x in data.items()}
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            pred = net(**{k: x for k, x in b.items() if k != "target"})
-            loss = net.objective(pred, b)
+            if detail:
+                loss = net.objective(b, eps, level)
+            else:
+                pred = net(**{k: x for k, x in b.items() if k != "target"})
+                loss = net.objective(pred, b)
         loss.backward()
         return loss.detach()
 
@@ -93,6 +104,9 @@ def train(args):
     for step in range(start+1, args.steps+1):
         ids = torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng)
         index.copy_(ids)
+        if detail:
+            eps.normal_(generator=noise_rng)
+            level.normal_(-.8, 1.2, generator=noise_rng).exp_().clamp_(.002, 5.)
         if graph is None:
             loss = backward()
         else:
@@ -122,7 +136,7 @@ def train(args):
             torch.save(dict(model_kind=args.kind, step=step, v10=parent, v10_hash=sha, probe=saved["probe"],
                             indices=cache["indices"], model=net.state_dict(), ema=ema.state_dict(),
                             optimizer=opt.state_dict(), sampler=rng.get_state(),
-                            noise_rng=noise_rng.get_state() if coupled else None, **extra_state), tmp)
+                            noise_rng=noise_rng.get_state() if coupled or detail else None, **extra_state), tmp)
             tmp.replace(path)
 
 
@@ -131,7 +145,7 @@ if __name__ == "__main__":
     parser.add_argument("--base", type=Path)
     parser.add_argument("--init", type=Path, default=ROOT / "checkpoints/video-v14.pt")
     parser.add_argument("--cache", type=Path)
-    parser.add_argument("--version", type=int, default=13, choices=[13, 14, 15, 16, 17])
+    parser.add_argument("--version", type=int, default=13, choices=range(13, 19))
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--steps", type=int, default=25000)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -141,7 +155,7 @@ if __name__ == "__main__":
     if min(args.batch_size, args.steps) < 1:
         parser.error("Batch size and steps must be positive")
     args.kind = f"video_v{args.version}"
-    args.base = args.base or (V15 if args.version == 17 else BASE)
-    args.cache = args.cache or (PAIRS if args.version == 17 else ROLLOUTS)
+    args.base = args.base or (V15 if args.version >= 17 else BASE)
+    args.cache = args.cache or (PAIRS if args.version >= 17 else ROLLOUTS)
     args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
     train(args)

@@ -38,6 +38,15 @@ def summarize(path, step, seeds, strength, split):
         if "video_coarse" in rows[0]["metrics"]:
             print(f"  Latent MAE before diffusion {metric('coarse'):.4f}, "
                   f"at one second {metric('coarse_last'):.4f}")
+        overlap = (metric("change")+rows[0]["metrics"]["true_change"]-metric("delta_mae"))/2
+        print(f"  Same-sign change overlap {overlap:.3f}, unmatched {metric('change')-overlap:.3f}")
+        if all("video_signed" in r["metrics"] for r in rows):
+            print(f"  Signed similarity {metric('signed'):.4f}, time-shifted {metric('shifted'):.4f}")
+    if all("raw_signed" in r["metrics"] for r in rows):
+        def raw(k):
+            return mean(r["metrics"]["raw_"+k] for r in rows)
+        print(f"Raw diffusion MAE {raw('mae'):.3f}, last {raw('last'):.3f}, change {raw('change'):.3f}, "
+              f"signed {raw('signed'):.4f}, time-shifted {raw('shifted'):.4f}")
     print(f"True change {rows[0]['metrics']['true_change']:.2f}, "
           f"peak turns {rows[0]['turns']}, individual large turns {yaw[0]['count']}")
     if "video_position_error" in rows[0]["metrics"]:

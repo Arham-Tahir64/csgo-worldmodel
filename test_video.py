@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import torch
+from torch.nn import functional as F
 from torch.utils.data import default_collate
 
 from cs2_data import CS2Windows, ROOT
@@ -95,13 +96,22 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
                 assert not any(p.requires_grad for p in model.denoiser.parameters())
                 def disable_transition(_, args, output):
                     return args[1]
-                with ExitStack() as hooks:
-                    if hasattr(model, "blend"):
-                        assert not any(p.requires_grad for p in model.dynamics.parameters())
-                        hooks.enter_context(model.blend.register_forward_hook(lambda _, args, output: args[1]))
-                        assert (model.sample(inputs, noise)-original).abs().mean() > 1e-7
-                    hooks.enter_context(model.dynamics.register_forward_hook(disable_transition))
-                    torch.testing.assert_close(model.sample(inputs, noise), parent)
+                if hasattr(model, "detail"):
+                    raw = model.diffuse(inputs, noise, .75, model.recurrent_base)[0].flatten(0, 1)
+                    assert (raw-original).abs().mean() > 1e-6
+                    torch.testing.assert_close(F.avg_pool2d(original-raw, 2), torch.zeros_like(raw[:, :, ::2, ::2]),
+                                               atol=1e-6, rtol=0)
+                    with model.dynamics.register_forward_hook(disable_transition):
+                        torch.testing.assert_close(model.forecast(inputs, noise, .75, model.recurrent_base)[0].flatten(0, 1), parent)
+                    print("Passed V18 layout preservation and detail checks")
+                else:
+                    with ExitStack() as hooks:
+                        if hasattr(model, "blend"):
+                            assert not any(p.requires_grad for p in model.dynamics.parameters())
+                            hooks.enter_context(model.blend.register_forward_hook(lambda _, args, output: args[1]))
+                            assert (model.sample(inputs, noise)-original).abs().mean() > 1e-7
+                        hooks.enter_context(model.dynamics.register_forward_hook(disable_transition))
+                        torch.testing.assert_close(model.sample(inputs, noise), parent)
                 def zero_velocity(_, args):
                     return (*args[:2], torch.zeros_like(args[2]), *args[3:])
                 with model.dynamics.register_forward_pre_hook(zero_velocity):
