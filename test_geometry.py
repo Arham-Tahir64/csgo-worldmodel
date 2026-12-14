@@ -1,0 +1,46 @@
+"""Check frozen initialization, prefix conditioning and target-free causality."""
+import unittest
+
+import torch
+
+from experiment_v32 import objective
+from video_v20 import ContinuousWorld
+from video_v32 import initialize, spatial_loss
+
+
+class TestGeometry(unittest.TestCase):
+    def setUp(self):
+        torch.set_num_threads(2)
+        torch.manual_seed(32)
+        self.parent = ContinuousWorld()
+        self.saved = {"model_kind": "video_v31", "ema": self.parent.state_dict()}
+        self.x = dict(context=torch.randn(2, 4, 4, 16, 28), delta=torch.randn(2, 8, 2),
+                      buttons=torch.randint(2, (2, 8, 12)), weapon=torch.zeros(2, 8, dtype=torch.long))
+
+    def test_start_and_gradients(self):
+        for arm in ("instant", "prefix"):
+            net = initialize(self.saved, arm)
+            torch.testing.assert_close(net(**self.x), self.parent(**self.x), rtol=0, atol=0)
+            y = torch.randn(2, 8, 4, 16, 28)
+            objective(net, self.x, y, None).backward()
+            self.assertGreater(float(net.inject.weight.grad.norm()), 0)
+            self.assertTrue(all(p.grad is None for p in net.parameters() if not p.requires_grad))
+            self.assertLess(float(spatial_loss(y, y)), .00001)
+
+    @torch.no_grad()
+    def test_causal_memory(self):
+        for arm in ("instant", "prefix"):
+            net = initialize(self.saved, arm)
+            net.inject.weight.normal_(std=.03)
+            changed = dict(self.x, delta=self.x["delta"].clone())
+            changed["delta"][:, 4] += 30
+            def memory(b):
+                return net.prepare_memory(b["context"], b["delta"], b["buttons"])
+            a, b = memory(self.x), memory(changed)
+            torch.testing.assert_close(a[:, :4], b[:, :4], atol=0, rtol=0)
+            self.assertEqual(torch.equal(a[:, 5:], b[:, 5:]), arm == "instant")
+            torch.testing.assert_close(net(**self.x)[:, :4], net(**changed)[:, :4], atol=0, rtol=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

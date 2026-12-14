@@ -46,6 +46,9 @@ def diagnostic(model, val):
     name, weight = ("history_grad", model.history[0].weight)
     if not weight.requires_grad:
         name, weight = "action_grad", model.action[0].weight
+    if not weight.requires_grad:
+        name, weight = next((k, p) for k, p in model.named_parameters() if p.requires_grad)
+        name += "_grad"
     norms = [torch.autograd.grad(loss, weight, retain_graph=True)[0].norm()
              for loss in losses.unbind()]
     return {"latent": torch.cat(errors).mean(0).tolist(), name: torch.stack(norms).tolist()}

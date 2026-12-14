@@ -43,6 +43,9 @@ class ContinuousWorld(nn.Module):
     def memory_controls(self, delta):
         return None
 
+    def prepare_memory(self, context, delta, buttons):
+        return self.memory_controls(delta)
+
     def recall(self, x, state, observed, control):
         return x
 
@@ -54,7 +57,7 @@ class ContinuousWorld(nn.Module):
         state = torch.cat((obs[:, -32:], self.history(obs)), 1)
         prev = context[:, -1].float()
         frames, states, layouts = [], [], []
-        memory = self.memory_controls(delta)
+        memory = self.prepare_memory(context, delta, buttons)
         for t, control in enumerate(self.controls(delta, buttons, weapon).unbind(1)):
             gain, bias, gate = control[:, :, None, None].split((128, 128, 96), 1)
             x = self.local(torch.cat((state, self.encoder(prev)), 1))
