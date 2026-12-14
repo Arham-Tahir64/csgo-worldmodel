@@ -21,6 +21,10 @@ class SceneWorld(ContinuousWorld):
         nn.init.zeros_(self.inject.weight)
         nn.init.zeros_(self.inject.bias)
 
+    def condition_scene(self, obs, inputs):
+        gain, bias = self.modulate(inputs).chunk(2, -1)
+        return obs[:, None]*(1+gain.tanh()[..., None, None])+bias[..., None, None]
+
     def prepare_memory(self, context, delta, buttons):
         # Each horizon reads the original history. Prefix statistics never see later controls.
         obs = self.scene(context.flatten(1, 2).float())
@@ -32,8 +36,7 @@ class SceneWorld(ContinuousWorld):
         duty = keys.cumsum(1)/step if self.prefix else keys
         a = torch.cat((d, total), -1)
         inputs = torch.cat((a.sin(), a.cos(), keys, duty, step.expand(b, -1, -1)/8), -1)
-        gain, bias = self.modulate(inputs).chunk(2, -1)
-        z = obs[:, None]*(1+gain.tanh()[..., None, None])+bias[..., None, None]
+        z = self.condition_scene(obs, inputs)
         return self.spatial(F.silu(z.flatten(0, 1))).unflatten(0, (b, t))
 
     def recall(self, x, state, observed, control):

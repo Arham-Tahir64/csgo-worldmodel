@@ -8,6 +8,7 @@ from video_v20 import ContinuousWorld
 from video_v32 import initialize, spatial_loss
 from experiment_v34 import initialize as controlled
 from experiment_v35 import temporal
+from experiment_v36 import initialize as local
 
 
 class TestGeometry(unittest.TestCase):
@@ -37,6 +38,25 @@ class TestGeometry(unittest.TestCase):
         self.assertLess(temporal(p, t).item(), temporal(-t, t).item())
         temporal(p, t).backward()
         self.assertTrue(torch.isfinite(p.grad).all() and p.grad.norm() > 0)
+
+    def test_local_scene(self):
+        torch.manual_seed(32)
+        ref = controlled(self.saved, "temporal")
+        torch.manual_seed(32)
+        model = local(self.saved, "local")
+        def memory(net):
+            return net.prepare_memory(self.x["context"], self.x["delta"], self.x["buttons"])
+        torch.testing.assert_close(memory(ref), memory(model), atol=0, rtol=0)
+        memory(model).square().mean().backward()
+        self.assertGreater(model.regions[-1].weight.grad.norm().item(), 0)
+        with torch.no_grad():
+            model.regions[-1].weight.normal_(std=.1)
+            model.inject.weight.normal_(std=.05)
+            out = model(**self.x)
+            self.x["delta"][:, 4:] += 10
+            changed = model(**self.x)
+            torch.testing.assert_close(out[:, :4], changed[:, :4], rtol=0, atol=0)
+            self.assertFalse(torch.equal(out[:, 4:], changed[:, 4:]))
 
     def test_controlled_start(self):
         model = controlled(self.saved, "protected")
