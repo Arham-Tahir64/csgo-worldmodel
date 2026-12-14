@@ -159,8 +159,7 @@ class VideoV8(VideoV5):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             return super().sample(batch, noise, strength)
 
-    @torch.no_grad()
-    def forecast(self, batch, noise, strength=.75, transition=None):
+    def prepare_sampler(self, batch, transition=None):
         ctx, delta = batch["context"].cuda().float(), batch["delta"].cuda().float()
         buttons = batch["buttons"].cuda()
         frozen = self.parent.prepare(recent(batch))
@@ -186,6 +185,11 @@ class VideoV8(VideoV5):
             motion = self.denoiser(z, sigma, base, *aux)
             return torch.lerp(original, motion, mix)
 
+        return predict, base, ctx, delta, buttons, motion
+
+    @torch.no_grad()
+    def forecast(self, batch, noise, strength=.75, transition=None):
+        predict, base, ctx, delta, buttons, motion = self.prepare_sampler(batch, transition)
         residual = euler_residual(predict, noise, (), steps=8)
         source = (base + strength * residual).reshape(-1, HORIZON, 4, 16, 28)
         refined, velocity = self.refiner(ctx, delta, buttons, source)

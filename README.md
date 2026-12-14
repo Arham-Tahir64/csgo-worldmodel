@@ -275,6 +275,12 @@ V14 brought one-second MAE on long travel down to 35.50. Some windows still reta
 
 Use `train_v13.py --version 15 --steps 25000` with the V13 cache. Repeat the checkpoint checks, preview and both evaluation seeds with `data/checkpoints/video-v15.pt`. Use `compare_video.py video-v13 video-v14 video-v15` and `preview_recurrent.py 13 14 15` to compare against V10. The grid includes the first validation window of each travel group and the largest improvement and regression of the first variant by mean one-second error across seeds.
 
+### V16 diffusion supervision
+
+V15 reduced the one-second validation gap to 0.03 pixels, while V14 retained stronger edge alignment. V16 starts from V14's moving average and trains for an additional 25,000 updates at 5e-5. Every eighth step, it also backpropagates through the first frozen diffusion step at noise level 5 and strength 0.75 using the same training windows and fresh noise. The extra loss measures latent, local layout, time difference and endpoint errors. The displayed mean training loss tracks the recurrent objective only. Sampling still uses all eight denoising steps.
+
+Use `train_v13.py --version 16 --steps 25000`, then repeat the V13 checks and evaluations on `data/checkpoints/video-v16.pt`. V16 requires the V14 checkpoint at initialization and the original training windows throughout. It can resume with `--version 16 --resume`. The image generator and movement predictor stay frozen.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

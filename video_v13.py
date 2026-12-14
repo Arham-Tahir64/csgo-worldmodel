@@ -78,7 +78,8 @@ class BandDynamics(TravelDynamics):
         return super().objective(pred, b) + .4*err.mean((-2, -1)).abs().mean()
 
 
-DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics, "video_v15": BandDynamics}
+DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics, "video_v15": BandDynamics,
+            "video_v16": TravelDynamics}
 
 
 class RecurrentVideo(VideoV8):
@@ -98,6 +99,17 @@ class RecurrentVideo(VideoV8):
         return self.dynamics(states[::HORIZON], base.unflatten(0, (len(ctx), HORIZON)),
                              velocity, ctx[:, -1], delta[:, -HORIZON:],
                              buttons[:, -HORIZON:]).flatten(0, 1)
+
+    def first_step_loss(self, batch, noise):
+        # Use the real first sampler step. The target only enters the loss.
+        predict, base, ctx, _, _, _ = self.prepare_sampler(batch, self.recurrent_base)
+        sigma = base.new_full((len(base), 1, 1, 1), 5.)
+        estimate = base + .75 * predict(5*noise, sigma)
+        err = estimate - batch["target"].cuda().float().flatten(0, 1)
+        low = F.avg_pool2d(err, 2)
+        seq = low.unflatten(0, (len(ctx), HORIZON))
+        return (err.abs().mean() + low.abs().mean() + .4*seq.diff(dim=1).abs().mean()
+                + .4*seq[:, -1].abs().mean())
 
     @torch.no_grad()
     def sample(self, batch, noise, strength=.75):

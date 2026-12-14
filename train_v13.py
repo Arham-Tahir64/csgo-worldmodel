@@ -5,11 +5,13 @@ from pathlib import Path
 from time import perf_counter
 
 import torch
+from torch.utils.data import default_collate
 
 from cache_v4 import digest
 from cache_v13 import BASE, ROLLOUTS
-from cs2_data import ROOT
-from video_v13 import DYNAMICS
+from cs2_data import CS2Windows, ROOT
+from video_v4 import HISTORY, HORIZON
+from video_v13 import DYNAMICS, RecurrentVideo
 
 
 def train(args):
@@ -28,8 +30,21 @@ def train(args):
     parent = saved["v10"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
     data = {k: x.cuda() for k, x in cache["tensors"].items()}
     net = DYNAMICS[args.kind]().cuda()
+    coupled = args.version == 16
+    if coupled:
+        source = saved if args.resume else torch.load(args.init, map_location="cpu", weights_only=True)
+        if (source["v10_hash"] != sha or not torch.equal(source["indices"], cache["indices"])
+                or (not args.resume and source["model_kind"] != "video_v14")):
+            raise ValueError("Expected V14 initialization with the same V10 and cache")
+        net.load_state_dict(source["ema"])
+        sampler = RecurrentVideo(source).eval().requires_grad_(False)
+        sampler.dynamics = net
+        ds = CS2Windows("train", context=HISTORY, horizon=HORIZON)
+        noise_rng = torch.Generator(device="cuda").manual_seed(163)
+        if args.resume:
+            noise_rng.set_state(saved["noise_rng"])
     ema = deepcopy(net).eval().requires_grad_(False)
-    opt = torch.optim.AdamW(net.parameters(), lr=2e-4, fused=True)
+    opt = torch.optim.AdamW(net.parameters(), lr=5e-5 if coupled else 2e-4, fused=True)
     start = 0
     if args.resume:
         start = saved["step"]
@@ -69,11 +84,22 @@ def train(args):
             loss = backward()
     clock, last = perf_counter(), start
     for step in range(start+1, args.steps+1):
-        index.copy_(torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng))
+        ids = torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng)
+        index.copy_(ids)
         if graph is None:
             loss = backward()
         else:
             graph.replay()
+        if coupled and step % 8 == 0:
+            # Accumulate onto this step's recurrent gradient before clipping.
+            batch = default_collate([ds[i] for i in cache["indices"][ids].tolist()])
+            noise = torch.randn(args.batch_size*HORIZON, 4, 16, 28, device="cuda", generator=noise_rng)
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                extra = 6*sampler.first_step_loss(batch, noise)
+            extra.backward()
+            if step == (start//8+1)*8:
+                assert not any(p.grad is not None for p in sampler.parent.parameters())
+                print(f"First diffusion loss {extra.item()/6:.5f}", flush=True)
         torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
         opt.step()
         with torch.no_grad():
@@ -88,13 +114,15 @@ def train(args):
             tmp = path.with_suffix(".pt.tmp")
             torch.save(dict(model_kind=args.kind, step=step, v10=parent, v10_hash=sha, probe=saved["probe"],
                             indices=cache["indices"], model=net.state_dict(), ema=ema.state_dict(),
-                            optimizer=opt.state_dict(), sampler=rng.get_state()), tmp)
+                            optimizer=opt.state_dict(), sampler=rng.get_state(),
+                            noise_rng=noise_rng.get_state() if coupled else None), tmp)
             tmp.replace(path)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, default=BASE)
+    parser.add_argument("--init", type=Path, default=ROOT / "checkpoints/video-v14.pt")
     parser.add_argument("--cache", type=Path, default=ROLLOUTS)
     parser.add_argument("--version", type=int, default=13, choices=[int(k[7:]) for k in DYNAMICS])
     parser.add_argument("--checkpoint", type=Path)
