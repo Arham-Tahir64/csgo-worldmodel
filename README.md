@@ -269,6 +269,12 @@ V13 improved the latent forecast, but one-second pixel MAE on long travel grew f
 
 Use `train_v13.py --version 14 --steps 25000` with the existing V13 cache. Run the same checks and previews with `data/checkpoints/video-v14.pt`. Compare the results with `compare_video.py video-v13 video-v14`.
 
+### V15 scene layout and local detail
+
+V14 brought one-second MAE on long travel down to 35.50. Some windows still retained the appearance of the initial view through a scene change. V15 separates the recurrent update into a 5×5 local average and the remaining detail. It reduces the average update more strongly with predicted speed and total path length. Its loss also penalizes errors in the mean of each latent channel.
+
+Use `train_v13.py --version 15 --steps 25000` with the V13 cache. Repeat the checkpoint checks, preview and both evaluation seeds with `data/checkpoints/video-v15.pt`. Use `compare_video.py video-v13 video-v14 video-v15` and `preview_recurrent.py 13 14 15` to compare against V10. The grid includes the first validation window of each travel group and the largest improvement and regression of the first variant by mean one-second error across seeds.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

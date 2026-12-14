@@ -60,7 +60,25 @@ class TravelDynamics(Dynamics):
         return super().objective(pred, b) + .12*edges
 
 
-DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics}
+class BandDynamics(TravelDynamics):
+    """Separate local detail from large-scale appearance over the predicted path."""
+    def forward(self, first, coarse, velocity, last, delta, buttons):
+        proposed = Dynamics.forward(self, first, coarse, velocity, last, delta, buttons)
+        change = proposed - coarse
+        layout = F.avg_pool2d(change.flatten(0, 1), 5, 1, 2, count_include_pad=False).reshape_as(change)
+        speed = velocity.norm(dim=-1)
+        path = speed.cumsum(1)
+        # Total path length includes backtracking. The speed term also protects early frames.
+        risk = (path/1.5).square() + (speed/.55).square()
+        trust = (1 / (1 + risk))[..., None, None, None]
+        return coarse + trust * (change - layout) + trust.square() * layout
+
+    def objective(self, pred, b):
+        err = pred - b["target"]
+        return super().objective(pred, b) + .4*err.mean((-2, -1)).abs().mean()
+
+
+DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics, "video_v15": BandDynamics}
 
 
 class RecurrentVideo(VideoV8):

@@ -105,7 +105,7 @@ class VideoV3(VideoModel):
 
 
 MOTION_VIDEO = ("video_v8", "video_v9", "video_v10", "video_v11", "video_v12")
-RECURRENT_VIDEO = ("video_v13", "video_v14")
+RECURRENT_VIDEO = ("video_v13", "video_v14", "video_v15")
 LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO, *RECURRENT_VIDEO)
 VIDEO_KINDS = ("video", "video_v3", *LONG_VIDEO)
 
