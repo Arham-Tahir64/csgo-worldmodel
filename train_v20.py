@@ -43,9 +43,12 @@ def diagnostic(model, val):
     x, y = val[0]
     z = model(**x)
     losses = (z-y).abs().mean((0, 2, 3, 4))
-    norms = [torch.autograd.grad(loss, model.history[0].weight, retain_graph=True)[0].norm()
+    name, weight = ("history_grad", model.history[0].weight)
+    if not weight.requires_grad:
+        name, weight = "action_grad", model.action[0].weight
+    norms = [torch.autograd.grad(loss, weight, retain_graph=True)[0].norm()
              for loss in losses.unbind()]
-    return dict(latent=torch.cat(errors).mean(0).tolist(), history_grad=torch.stack(norms).tolist())
+    return {"latent": torch.cat(errors).mean(0).tolist(), name: torch.stack(norms).tolist()}
 
 
 def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20, parent=None, objective=None):

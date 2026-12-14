@@ -6,6 +6,8 @@ import torch
 from experiment_v27 import initialize, objective
 from motion_v27 import sequence_loss
 from video_v20 import ContinuousWorld
+from correspondence import relation_loss
+from experiment_v29 import actions_only, correspondence_loss
 
 
 class MotionTests(unittest.TestCase):
@@ -28,6 +30,15 @@ class MotionTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(x.grad).all())
         self.assertTrue((x.grad.abs().sum((2, 3, 4)) > 0).all())
 
+    def test_relations(self):
+        self.assertEqual(float(relation_loss(self.y, self.y)), 0.)
+        frozen = self.y[:, :1].expand_as(self.y).clone().requires_grad_()
+        loss = relation_loss(frozen, self.y)
+        self.assertGreater(float(loss), 0.)
+        loss.backward()
+        self.assertTrue(torch.isfinite(frozen.grad).all())
+        self.assertGreater(float(frozen.grad.norm()), 0.)
+
     def test_train_and_causality(self):
         net = initialize({"ema": ContinuousWorld().state_dict()})
         x = dict(context=torch.randn(2, 4, 4, 16, 28), buttons=torch.randint(2, (2, 8, 12)),
@@ -41,6 +52,17 @@ class MotionTests(unittest.TestCase):
             changed = net(**x)
             torch.testing.assert_close(y[:, :4], changed[:, :4], rtol=0, atol=0)
             self.assertFalse(torch.equal(y[:, 4:], changed[:, 4:]))
+
+    def test_action_only(self):
+        net = actions_only(dict(ema=ContinuousWorld().state_dict(), model_kind="video_v28", arm="joint"))
+        x = dict(context=torch.randn(2, 4, 4, 16, 28), buttons=torch.randint(2, (2, 8, 12)),
+                 delta=torch.randn(2, 8, 2), weapon=torch.zeros(2, 8, dtype=torch.long))
+        correspondence_loss(net, x, self.y, None).backward()
+        for name, param in net.named_parameters():
+            self.assertEqual(name.startswith("action."), param.grad is not None)
+            if param.grad is not None:
+                self.assertTrue(torch.isfinite(param.grad).all())
+                self.assertGreater(float(param.grad.norm()), 0.)
 
 
 if __name__ == "__main__":

@@ -45,13 +45,15 @@ def score_motion():
 
 
 @torch.no_grad()
-def evaluate(args, parent, arms, version):
+def evaluate(args, parent, arms, version, base):
     tag = f"v{version}-{args.seed}-{args.steps}"
-    models, info = {"V25": build(parent).cuda().eval()}, {}
+    models, info = {"V25": build(torch.load(BASE, weights_only=True, map_location="cpu")).cuda().eval()}, {}
+    if base != BASE:
+        models[parent["model_kind"][6:].upper()] = build(parent).cuda().eval()
     for arm in arms:
         path = checkpoint(arm, args.seed, version)
         s = torch.load(path, weights_only=True, map_location="cpu")
-        assert s["parent"] == digest(BASE) and s["step"] == args.steps and s["arm"] == arm
+        assert s["parent"] == digest(base) and s["step"] == args.steps and s["arm"] == arm
         models[arm] = build(s).cuda().eval()
         info[arm] = dict(hash=digest(path), parent=s["parent"], parameters=s["parameters"])
     probe = TurnProbe().cuda().eval()
@@ -78,7 +80,7 @@ def evaluate(args, parent, arms, version):
               "last pair", round(clip["per_step"][-1], 3), flush=True)
 
 
-def run(version, objectives, *, training_loss=None):
+def run(version, objectives, *, training_loss=None, base=BASE, factory=initialize):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=27)
@@ -86,8 +88,12 @@ def run(version, objectives, *, training_loss=None):
     parser.add_argument("--evaluate", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    parent = torch.load(BASE, weights_only=True, map_location="cpu")
-    assert parent["step"] == 5000 and parent["arm"] == "distribution"
+    parent = torch.load(base, weights_only=True, map_location="cpu")
+    assert parent["step"] == 5000
+    if base == BASE:
+        assert parent["arm"] == "distribution"
+    else:
+        assert parent["parent"] == digest(BASE)
     arms = [args.arm] if args.arm else list(objectives)
     if not args.evaluate:
         ids, data = dataset()
@@ -95,12 +101,12 @@ def run(version, objectives, *, training_loss=None):
         val = [({k: v.cuda() for k, v in inputs(b).items()}, b["target"].cuda().float()) for b in validation()]
         for arm in arms:
             loss = training_loss() if training_loss is not None else objectives[arm]
-            train(arm, args, ids, data, val, version=version, factory=lambda: initialize(parent),
-                  parent=digest(BASE), objective=loss)
+            train(arm, args, ids, data, val, version=version, factory=lambda: factory(parent),
+                  parent=digest(base), objective=loss)
             del loss
             torch.cuda.empty_cache()
         del data, val
-    evaluate(args, parent, arms, version)
+    evaluate(args, parent, arms, version, base)
 
 
 if __name__ == "__main__":

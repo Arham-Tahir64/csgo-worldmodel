@@ -20,7 +20,9 @@ def checkpoint_set(versions):
     for version, arm in versions:
         path = BASE if version == 25 else checkpoint(arm, 27, version)
         saved = torch.load(path, weights_only=True, map_location="cpu")
-        if version != 25:
+        if version == 29:
+            assert saved["parent"] == digest(checkpoint("joint", 27, 28))
+        elif version != 25:
             assert saved["parent"] == digest(BASE)
         assert saved["arm"] == arm and saved["model_kind"] == f"video_v{version}"
         name = f"V{version}"
@@ -109,5 +111,9 @@ def review(versions, index):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=int, default=5352)
+    parser.add_argument("--v29", choices=("calibration", "relations"))
     args = parser.parse_args()
-    review([(25, "distribution"), (27, "motion"), (28, "joint")], args.index)
+    versions = [(25, "distribution"), (27, "motion"), (28, "joint")]
+    if args.v29:
+        versions.append((29, args.v29))
+    review(versions, args.index)
