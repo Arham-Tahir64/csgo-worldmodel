@@ -1,5 +1,13 @@
 # CS2 world-model data
 
+**Movement experiments V27–V31** are in [MOTION.md](MOTION.md). V31 improved sustained motion and turn response, with more flicker than V25. To compare their one-second predictions on the original clip using local checkpoints, run
+
+```powershell
+.\.vae-venv\Scripts\python.exe motion_review.py --compact --index 5352
+```
+
+Open `data/audit/spatial-dreamer/movement-25-31-5352.mp4` or its `-slow.mp4` companion.
+
 **V19-V26 results** are in the [RTX 4060 experiment report](ITERATIONS.md). On 512 reserved validation windows, V25 lowered one-second error from 25.42 to 23.62 compared with V10. V10 had better perceptual distance and remains the default for previews. V25 is the compact no-warp accuracy candidate. Compare them with the local checkpoints using the command below.
 
 ```powershell

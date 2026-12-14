@@ -111,6 +111,7 @@ def review(versions, index):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=int, default=5352)
+    parser.add_argument("--compact", action="store_true", help="Compare V25 and V31 with the decoded recording")
     parser.add_argument("--v29", choices=("calibration", "relations"))
     parser.add_argument("--v30", action="store_true")
     parser.add_argument("--v31", action="store_true")
@@ -122,4 +123,6 @@ if __name__ == "__main__":
         versions.append((30, "focused"))
     if args.v31:
         versions.append((31, "steady"))
+    if args.compact:
+        versions = [(25, "distribution"), (31, "steady")]
     review(versions, args.index)
