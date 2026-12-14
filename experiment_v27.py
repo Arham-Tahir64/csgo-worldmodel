@@ -78,7 +78,7 @@ def evaluate(args, parent, arms, version):
               "last pair", round(clip["per_step"][-1], 3), flush=True)
 
 
-def run(version, objectives):
+def run(version, objectives, *, training_loss=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=27)
@@ -94,8 +94,10 @@ def run(version, objectives):
         assert torch.equal(parent["indices"], ids)
         val = [({k: v.cuda() for k, v in inputs(b).items()}, b["target"].cuda().float()) for b in validation()]
         for arm in arms:
+            loss = training_loss() if training_loss is not None else objectives[arm]
             train(arm, args, ids, data, val, version=version, factory=lambda: initialize(parent),
-                  parent=digest(BASE), objective=objectives[arm])
+                  parent=digest(BASE), objective=loss)
+            del loss
             torch.cuda.empty_cache()
         del data, val
     evaluate(args, parent, arms, version)
