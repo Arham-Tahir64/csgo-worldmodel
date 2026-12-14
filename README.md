@@ -263,6 +263,12 @@ foreach ($seed in 17,42) {
 
 Use `--resume` with the same version to resume training. The default batch is four and `--eager` disables CUDA graph capture. The comparison measures errors in the coarse latent forecast before diffusion separately from the final decoded pixel errors.
 
+### V14 travel-dependent dynamics
+
+V13 improved the latent forecast, but one-second pixel MAE on long travel grew from 34.75 to 36.73. V14 trains on the same balanced data from the same initialization. It scales the recurrent correction by `1 / (1 + (distance / 56)^2)` using predicted displacement in game units, and adds a loss on horizontal and vertical latent differences. At each step only actions through that step influence the distance estimate.
+
+Use `train_v13.py --version 14 --steps 25000` with the existing V13 cache. Run the same checks and previews with `data/checkpoints/video-v14.pt`. Compare the results with `compare_video.py video-v13 video-v14`.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

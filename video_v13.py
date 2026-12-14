@@ -45,7 +45,22 @@ class Dynamics(nn.Module):
                 + .3*F.l1_loss(change(pred), change(truth)))
 
 
-DYNAMICS = {"video_v13": Dynamics}
+class TravelDynamics(Dynamics):
+    """Phase out large recurrent changes as translation moves beyond the observed scene."""
+    def forward(self, first, coarse, velocity, last, delta, buttons):
+        proposed = super().forward(first, coarse, velocity, last, delta, buttons)
+        distance = velocity.cumsum(1).norm(dim=-1)
+        trust = 1 / (1 + (distance/1.75).square())
+        return torch.lerp(coarse, proposed, trust[..., None, None, None])
+
+    def objective(self, pred, b):
+        # Reward correctly placed edges instead of increasing contrast everywhere.
+        err = pred - b["target"]
+        edges = err.diff(dim=-1).abs().mean() + err.diff(dim=-2).abs().mean()
+        return super().objective(pred, b) + .12*edges
+
+
+DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics}
 
 
 class RecurrentVideo(VideoV8):
