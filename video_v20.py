@@ -37,32 +37,44 @@ class ContinuousWorld(nn.Module):
         a = F.scaled_dot_product_attention(*qkv.unbind(1))
         return self.global_out(a.transpose(-1, -2).reshape(len(x), 64, 8, 14))
 
-    def rollout(self, context, delta, buttons, weapon):
+    def transition(self, x):
+        return self.mix(torch.cat((x, self.attend(x)), 1)), None
+
+    def rollout(self, context, delta, buttons, weapon, *, return_layout=False):
         if context.shape[1] != 4 or delta.shape[1] < 1:
             raise ValueError("Expected four observations followed by one or more control edges")
         batch = len(context)
         obs = self.encoder(context.float().flatten(0, 1)).reshape(batch, 128, 16, 28)
         state = torch.cat((obs[:, -32:], self.history(obs)), 1)
         prev = context[:, -1].float()
-        frames, states = [], []
+        frames, states, layouts = [], [], []
         for control in self.controls(delta, buttons, weapon).unbind(1):
             gain, bias, gate = control[:, :, None, None].split((128, 128, 96), 1)
             x = self.local(torch.cat((state, self.encoder(prev)), 1))
             x = F.silu(x*(1+gain.tanh())+bias)
-            update, candidate = self.mix(torch.cat((x, self.attend(x)), 1)).chunk(2, 1)
+            transition, layout = self.transition(x)
+            if return_layout:
+                layouts.append(layout)
+            update, candidate = transition.chunk(2, 1)
             weight = (update+gate-1).sigmoid()
             state = state+weight*(candidate-state)
             appearance = state[:, :32]
             prev = self.readout(appearance).float()
             states.append(appearance)
             frames.append(prev)
-        return torch.stack(frames, 1), torch.stack(states, 1), obs[:, -32:]
+        result = torch.stack(frames, 1), torch.stack(states, 1), obs[:, -32:]
+        if return_layout:
+            return (*result, torch.stack(layouts, 1))
+        return result
 
     def forward(self, context, delta, buttons, weapon):
         return self.rollout(context, delta, buttons, weapon)[0]
 
     def objective(self, inputs, target, supervise):
         pred, state, initial = self.rollout(**inputs)
+        return self.forecast_loss(inputs, target, supervise, pred, state, initial)
+
+    def forecast_loss(self, inputs, target, supervise, pred, state, initial):
         err = pred-target
         low = F.avg_pool2d(err.flatten(0, 1), 2)
         def contrast(z):

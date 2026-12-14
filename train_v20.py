@@ -48,7 +48,7 @@ def diagnostic(model, val):
     return dict(latent=torch.cat(errors).mean(0).tolist(), history_grad=torch.stack(norms).tolist())
 
 
-def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20):
+def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20, parent=None):
     path = checkpoint(arm, args.seed, version)
     if path.exists() and not args.resume:
         raise FileExistsError(path)
@@ -62,6 +62,7 @@ def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20)
         saved = torch.load(path, weights_only=True, map_location="cpu")
         assert saved["arm"] == arm and torch.equal(indices, saved["indices"])
         assert saved["revision"] == REVISION and saved["vae"] == VAE_REVISION
+        assert saved.get("parent") == parent
         start, curve = saved["step"], saved["curve"]
         net.load_state_dict(saved["model"])
         ema.load_state_dict(saved["ema"])
@@ -120,7 +121,7 @@ def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20)
             torch.save(dict(model_kind=f"video_v{version}", arm=arm, step=step, seed=args.seed, indices=indices,
                             model=net.state_dict(), ema=ema.state_dict(), optimizer=opt.state_dict(),
                             sampler=rng.get_state(), curve=curve, parameters=count,
-                            revision=REVISION, vae=VAE_REVISION), tmp)
+                            revision=REVISION, vae=VAE_REVISION, parent=parent), tmp)
             tmp.replace(path)
 
 

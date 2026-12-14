@@ -6,6 +6,7 @@ import torch
 from video_v20 import ContinuousWorld
 from experiment_v21 import TimedWorld, ARMS
 from video_v22 import Renderer
+from experiment_v24 import LayoutWorld, build
 
 
 class TestWorld(unittest.TestCase):
@@ -77,6 +78,19 @@ class TestWorld(unittest.TestCase):
                 early[:, 0] *= -1
                 d = net.sample(prepared, early.flatten(0, 1))
                 self.assertEqual(torch.equal(a[:, 1:], d[:, 1:]), not temporal)
+
+    def test_layout(self):
+        base = self.model(**self.b)
+        for arm in ("free", "layout"):
+            net = build(arm, {"ema": self.model.state_dict()})
+            self.assertIsInstance(net, LayoutWorld)
+            torch.testing.assert_close(net(**self.b), base, rtol=0, atol=0)
+            net.objective(self.b, torch.randn_like(base)).backward()
+            # The condition projection starts at zero. Only auxiliary supervision
+            # can reach the predicted map on the very first backward pass.
+            grad = net.plan[-1].weight.grad
+            self.assertEqual(float(grad.norm()) > 0, arm == "layout")
+            self.assertTrue(all(torch.isfinite(p.grad).all() for p in net.parameters()))
 
 
 if __name__ == "__main__":
