@@ -1,5 +1,101 @@
 # RTX 4060 experiment report
 
+## Recurrent dynamics, V13–V18
+
+Keep V10 as the recommended checkpoint. Among V13–V16, V15 was closest on one-second validation error and had the smallest worst-case increase. On the previously used test match it improved latent predictions but essentially tied V10 after decoding. V17 and V18 were subsequent validation-only experiments. V17 improved mean pixel error but fell below the 70% edge strength target. V18 lost sharpness and missed the turn target. The previews still show substantial blur on long travel and turns.
+
+### Validation
+
+The 64 one-second windows, 256 turn probe windows, 0.75 strength and noise seeds 17 and 42 are unchanged. The table reports mean absolute error (MAE) before diffusion in latent units and after decoding on a 0–255 pixel scale. Long travel is the subset of 30 windows with net displacement of at least 100 game units. Turn sign measures 82 large turns using the existing probe. The recorded mean change between frames was 14.97.
+
+| Model | Latent MAE | Pixel MAE | MAE at 1 s | Long travel at 1 s | Change MAE | Change magnitude | Relative edges | Alignment | Turn sign |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| V10 | 0.4588 | 20.92 | 27.49 | 34.75 | 17.18 | 7.57 | 70.5% | 0.160 | 79.3% |
+| V13 | 0.4003 | 21.18 | 28.19 | 36.73 | 16.95 | 7.12 | 72.7% | 0.166 | 81.7% |
+| V14 | 0.4055 | 20.96 | 27.58 | 35.50 | 16.98 | 7.13 | 71.9% | 0.165 | 78.7% |
+| V15 | 0.4140 | 20.96 | 27.51 | 35.00 | 17.02 | 7.21 | 71.4% | 0.164 | 79.9% |
+| V16 | 0.4035 | 20.95 | 27.83 | 36.00 | 16.98 | 7.16 | 71.2% | 0.165 | 78.7% |
+| V17 | 0.4140 | 20.81 | 27.32 | 34.57 | 16.79 | 6.80 | 67.1% | 0.163 | 77.4% |
+| V18 | 0.4140 | 21.22 | 27.63 | 34.53 | 17.16 | 7.29 | 55.0% | 0.144 | 73.8% |
+
+- V13 trained a new 48-channel recurrent state alongside frozen Dreamer. It reduced latent error by 12.8%, but one-second decoded error rose. In window 15521, a dark circular overlay persisted as the recorded view opened up. This one example added 33.90 pixels of error, accounting for over half the net increase on long travel.
+- V14 limited the recurrent contribution with predicted displacement. It reduced the worst one-second regression to 13.28 and improved 40 of 64 windows against V10.
+- V15 separated large-scale appearance from detail. It also improved 40 of 64 windows, with a median change of −0.074 pixels and a worst regression of 6.10. Large errors outweighed many small gains.
+- V16 fine-tuned V14 with an extra loss through the first frozen denoising step every eight updates. It improved 42 of 64 windows at one second. Its worst regression grew to 30.90 pixels. The extra supervision did not improve average one-second accuracy.
+
+### Test comparison
+
+V15 was selected from V13–V16 on validation before this comparison. The same single test match was previously used to assess V7 and V10. Both seeds evaluate the same 64 image windows and 256 turn windows with 74 large turns. Results do not establish generalization to new matches.
+
+| Metric | V10 | V15 |
+|---|---:|---:|
+| Latent MAE before diffusion | 0.4651 | 0.4231 |
+| Pixel MAE | 21.590 | 21.592 |
+| MAE at 125 ms | 14.032 | 13.985 |
+| MAE at 1 s | 24.807 | 24.810 |
+| MAE at 1 s for 100+ units | 30.575 | 30.612 |
+| Change MAE | 19.05 | 19.02 |
+| Change magnitude (recorded 16.59) | 7.42 | 7.23 |
+| Relative edge strength | 68.2% | 68.9% |
+| Edge alignment | 0.169 | 0.172 |
+| Large-turn sign | 75.7% | 74.3% |
+
+V15 lowered latent error by 9.0% while winning 32 of 64 windows at one second after decoding. It improved 10 of 13 short-travel windows but only 15 of 33 long-travel windows. The slight gains in edge measures came with even less motion.
+
+### Where the gains disappeared
+
+On the same validation windows, decode each intermediate output to measure pixel error directly. V15 improved on V10 before and immediately after diffusion. The old spatial filter then raised V15 error and the final temporal filter removed more motion. V15's advantage over V10 disappeared by the final stage.
+
+| Stage | V10 MAE | V15 MAE | V10 change | V15 change |
+|---|---:|---:|---:|---:|
+| Coarse prediction | 25.04 | 23.53 | 2.02 | 2.62 |
+| Diffusion | 21.74 | 21.08 | 8.56 | 8.03 |
+| Spatial filter | 21.56 | 21.36 | 10.41 | 9.54 |
+| Temporal filter | 20.92 | 20.96 | 7.57 | 7.21 |
+
+A separate diagnostic replaced the 8×14 layout of the V10 coarse predictions with true future latent averages. Its decoded MAE increased from 12.88 before diffusion to 16.24 at the end. This control deliberately uses future targets and is excluded from training, model selection scores and regular forecasts. It shows that the frozen pipeline can also degrade unusually accurate layouts.
+
+V17 learned how to blend the raw V15 diffusion output with its filtered forecast. It beat V10 on average pixel MAE in 44 of 64 windows. However, same-sign change overlap fell from 2.681 to 2.488 while unmatched change fell from 4.890 to 4.309. A lower change error alone does not demonstrate better motion.
+
+### Research experiments
+
+The [research review](RESEARCH.md) covers recurrent state supervision, stacked frame conditioning, residual diffusion and temporal evaluation. V18 bypassed the legacy filters in its candidate path and used a three-step diffusion decoder for detail only. Its 2×2 latent layout test passed. The paired validation diagnostics included the last observed frame when measuring signed change similarity.
+
+| Stage | Pixel MAE | Change magnitude | Signed similarity | Time-shifted control |
+|---|---:|---:|---:|---:|
+| V10 | 20.924 | 7.571 | 0.0967 | 0.0301 |
+| V15 after diffusion | 21.083 | 8.026 | 0.1050 | 0.0317 |
+| V18 | 21.220 | 7.29 | 0.1075 | 0.0330 |
+
+V18 slightly raised signed similarity over its direct input but also raised pixel error. Relative edges fell to 55.0% against V10's 70.5%. The decoder will remain experimental and outside the recommended path. The original V10 and all ablation checkpoints stay loadable.
+
+In a separate frozen V15 ablation, the observation encoder re-read the model's own coarse predictions. The diffusion model received a 20% blend of the resulting deterministic state and the original state, with categorical channels unchanged. Pixel MAE changed from 20.9627 to 20.9629, and one-second error rose from 27.513 to 27.520. This particular adjustment has no demonstrated benefit. Keep it isolated in `audit_state.py`.
+
+### Next experiment
+
+Pause further filter tuning on this match. For V19, compare supervised recurrent state prediction against the current frozen state on additional training sequences. Use true future latent states only as training labels. Require improved motion alignment without reduced sharpness or worse long-travel accuracy, then confirm on an additional match. The existing validation and test sets each cover just one match.
+
+### Reproduction and checks
+
+Each variant ran 25,000 optimizer updates at batch size four on an RTX 4060. V13, V14 and V15 trained separately from the same initialization. V16 continued from V14's moving average. V17 trained a separate 31,298-parameter blend on 8,192 paired forecasts from V15. V18 trained 159,092 parameters on the same pairs. The 150,000 total updates span six runs. Training took 89, 92, 92, 231, 26 and 82 seconds respectively, excluding cache construction and evaluation. Peak PyTorch reserved training memory was 2,654, 2,654, 2,656, 3,138, 730 and 834 MiB.
+
+The cache contains 32,768 distinct training windows drawn from 270,684 valid windows. Each group supplied 8,192 examples. Sampling uses no future images or poses. The recurrent branch conditions the coarse predictions before the eight diffusion steps, without geometric warping. Tests covered V10 recovery when the branch is disabled, response to predicted velocity, action and noise causality, target independence and boundary alignment. A 32-step V16 resume check produced the same weights and random generator states as an uninterrupted eager run.
+
+Follow the [V13–V18 instructions](README.md#v13-recurrent-dynamics) and run the GPU jobs sequentially.
+
+```powershell
+.\.vae-venv\Scripts\python compare_video.py video-v13 video-v14 video-v15 video-v16 video-v17 video-v18
+.\.vae-venv\Scripts\python preview_recurrent.py 13 14 15 16
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint data/checkpoints/video-v15.pt --split test --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint data/checkpoints/video-v15.pt --split test --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v15 --split test
+.\.vae-venv\Scripts\python preview_recurrent.py 15 --split test
+.\.vae-venv\Scripts\python preview_recurrent.py 15 17 18
+.\.vae-venv\Scripts\python audit_state.py
+```
+
 ## Motion-conditioned forecasts, V8–V12
 
 Use V10 at strength 0.75 for the best overall and one-second validation accuracy. It improved long-travel predictions while clearing the earlier 70% edge strength and 75% turn sign targets. V11 had the strongest edges and V12 the highest large-turn sign accuracy. Neither matched V10 on temporal error. All still lose scene structure during travel and turns.

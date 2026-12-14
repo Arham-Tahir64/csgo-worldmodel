@@ -1,6 +1,6 @@
 # CS2 world-model data
 
-**Selected checkpoint** — V10 after 25,000 updates on top of V9. V13–V16 improved predictions before diffusion but did not improve mean one-second validation accuracy after decoding. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V16 comparison, limitations and reproduction commands. Model weights, cached data and generated previews stay in the ignored `data/` directory.
+**Selected checkpoint** — V10 after 25,000 updates on top of V9. V17 had the lowest mean pixel error in this round but generated less motion and weaker edges. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V18 comparison, limitations and commands, and the [research review](RESEARCH.md) for the decoder and evaluation decisions. Model weights, cached data and generated previews stay in the ignored `data/` directory.
 
 ```powershell
 .\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v10.pt --strength 0.75 --seed 17
