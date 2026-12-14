@@ -7,6 +7,7 @@ from video_v20 import ContinuousWorld
 from experiment_v21 import TimedWorld, ARMS
 from video_v22 import Renderer
 from experiment_v24 import LayoutWorld, build
+from experiment_v25 import ordered_features
 
 
 class TestWorld(unittest.TestCase):
@@ -91,6 +92,15 @@ class TestWorld(unittest.TestCase):
             grad = net.plan[-1].weight.grad
             self.assertEqual(float(grad.norm()) > 0, arm == "layout")
             self.assertTrue(all(torch.isfinite(p.grad).all() for p in net.parameters()))
+
+    def test_feature_regions(self):
+        x = torch.randn(2, 4, 16, 28, requires_grad=True)
+        scores = ordered_features(x)
+        within = x.reshape(2, 4, 2, 8, 2, 14).flip(-1).reshape_as(x)
+        torch.testing.assert_close(ordered_features(within), scores)
+        self.assertFalse(torch.equal(ordered_features(x.flip(-1)), scores))
+        scores.abs().mean().backward()
+        self.assertGreater(float(x.grad.abs().min()), 0.)
 
 
 if __name__ == "__main__":

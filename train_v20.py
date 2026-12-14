@@ -48,7 +48,7 @@ def diagnostic(model, val):
     return dict(latent=torch.cat(errors).mean(0).tolist(), history_grad=torch.stack(norms).tolist())
 
 
-def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20, parent=None):
+def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20, parent=None, objective=None):
     path = checkpoint(arm, args.seed, version)
     if path.exists() and not args.resume:
         raise FileExistsError(path)
@@ -71,6 +71,7 @@ def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20,
     if start >= args.steps:
         raise ValueError(f"Already at {start}")
     index = torch.zeros(4, dtype=torch.long, device="cuda")
+    frame = torch.zeros(1, dtype=torch.long, device="cuda")
     count = sum(p.numel() for p in net.parameters())
     print(arm, count, "parameters", flush=True)
     torch.cuda.reset_peak_memory_stats()
@@ -80,7 +81,10 @@ def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20,
         b = {k: v.index_select(0, index) for k, v in data.items()}
         target = b.pop("target").float()
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss = net.objective(b, target, arm == "teacher")
+            if objective is None:
+                loss = net.objective(b, target, arm == "teacher")
+            else:
+                loss = objective(net, b, target, frame)
         loss.backward()
         return loss.detach()
 
@@ -98,6 +102,8 @@ def train(arm, args, indices, data, val, *, factory=ContinuousWorld, version=20,
     running = torch.zeros((), device="cuda")
     params, avg = list(net.parameters()), list(ema.parameters())
     for step in range(start+1, args.steps+1):
+        if objective is not None:
+            frame.fill_((step-1) % 8)
         index.copy_(torch.randint(len(indices), (4,), generator=rng))
         graph.replay()
         torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
