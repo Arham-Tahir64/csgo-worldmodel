@@ -31,8 +31,8 @@ def export(path, index):
     if kind == "video_v26":
         from experiment_v26 import load
         model = load(saved["arm"], saved)
-    elif kind in ("video_v32", "video_v33", "video_v34"):
-        if kind == "video_v34":
+    elif kind in ("video_v32", "video_v33", "video_v34", "video_v35"):
+        if kind in ("video_v34", "video_v35"):
             from experiment_v34 import initialize
         else:
             from video_v32 import initialize
@@ -41,7 +41,7 @@ def export(path, index):
         model = ContinuousWorld()
         model.load_state_dict(saved["ema"])
     else:
-        raise ValueError("Choose a V20 or V25–V34 checkpoint")
+        raise ValueError("Choose a V20 or V25–V35 checkpoint")
     model.cuda().eval()
     batch = default_collate([CS2Windows("val", context=4, horizon=8)[index]])
     x = {k: v.cuda() for k, v in inputs(batch).items()}

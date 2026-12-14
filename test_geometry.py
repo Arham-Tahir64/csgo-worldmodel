@@ -7,6 +7,7 @@ from experiment_v32 import objective
 from video_v20 import ContinuousWorld
 from video_v32 import initialize, spatial_loss
 from experiment_v34 import initialize as controlled
+from experiment_v35 import temporal
 
 
 class TestGeometry(unittest.TestCase):
@@ -27,6 +28,15 @@ class TestGeometry(unittest.TestCase):
             self.assertGreater(float(net.inject.weight.grad.norm()), 0)
             self.assertTrue(all(p.grad is None for p in net.parameters() if not p.requires_grad))
             self.assertLess(float(spatial_loss(y, y)), .00001)
+
+    def test_layout_motion(self):
+        t = torch.randn(2, 8, 202)
+        p = torch.zeros_like(t, requires_grad=True)
+        self.assertEqual(temporal(t, t).item(), 0.)
+        self.assertLess(temporal(t+1, t).item(), 1e-10)
+        self.assertLess(temporal(p, t).item(), temporal(-t, t).item())
+        temporal(p, t).backward()
+        self.assertTrue(torch.isfinite(p.grad).all() and p.grad.norm() > 0)
 
     def test_controlled_start(self):
         model = controlled(self.saved, "protected")
