@@ -1,5 +1,13 @@
 # CS2 world-model data
 
+**Scene structure experiments V32–V36** are in [GEOMETRY.md](GEOMETRY.md). V35 and V36 improved coarse scene layout modestly. V31 remains the motion reference. With the local checkpoints, export the one-second comparisons and slow versions using
+
+```powershell
+.\.vae-venv\Scripts\python.exe geometry_review.py --previews-only
+```
+
+Open `data/audit/spatial-dreamer/geometry-5352.mp4` for the original movement clip or `geometry-0.mp4` for a large turn.
+
 **Movement experiments V27–V31** are in [MOTION.md](MOTION.md). V31 improved sustained motion and turn response, with more flicker than V25. To compare their one-second predictions on the original clip using local checkpoints, run
 
 ```powershell
