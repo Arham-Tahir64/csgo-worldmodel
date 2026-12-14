@@ -54,14 +54,14 @@ def build(saved):
 
 
 @torch.no_grad()
-def evaluate(parent, args):
-    tag = f"v25-{args.seed}-{args.steps}"
+def evaluate(parent, args, *, version=25, arms=ARMS, loader=None):
+    tag = f"v{version}-{args.seed}-{args.steps}"
     models, info = {"V20": build(parent).cuda().eval()}, {}
-    for arm in ARMS:
-        path = checkpoint(arm, args.seed, 25)
+    for arm in arms:
+        path = checkpoint(arm, args.seed, version)
         saved = torch.load(path, weights_only=True, map_location="cpu")
         assert saved["step"] == args.steps and saved["arm"] == arm and saved["parent"] == digest(BASE)
-        models[arm] = build(saved).cuda().eval()
+        models[arm] = (build(saved) if loader is None else loader(arm, saved)).cuda().eval()
         info[arm] = dict(hash=digest(path), parent=saved["parent"], parameters=saved["parameters"])
     probe = TurnProbe().cuda().eval()
     probe.load_state_dict(torch.load(ROOT/"checkpoints/video-v15.pt", weights_only=True, map_location="cpu")["probe"])

@@ -40,6 +40,12 @@ class ContinuousWorld(nn.Module):
     def transition(self, x):
         return self.mix(torch.cat((x, self.attend(x)), 1)), None
 
+    def memory_controls(self, delta):
+        return None
+
+    def recall(self, x, state, observed, control):
+        return x
+
     def rollout(self, context, delta, buttons, weapon, *, return_layout=False):
         if context.shape[1] != 4 or delta.shape[1] < 1:
             raise ValueError("Expected four observations followed by one or more control edges")
@@ -48,10 +54,13 @@ class ContinuousWorld(nn.Module):
         state = torch.cat((obs[:, -32:], self.history(obs)), 1)
         prev = context[:, -1].float()
         frames, states, layouts = [], [], []
-        for control in self.controls(delta, buttons, weapon).unbind(1):
+        memory = self.memory_controls(delta)
+        for t, control in enumerate(self.controls(delta, buttons, weapon).unbind(1)):
             gain, bias, gate = control[:, :, None, None].split((128, 128, 96), 1)
             x = self.local(torch.cat((state, self.encoder(prev)), 1))
             x = F.silu(x*(1+gain.tanh())+bias)
+            if memory is not None:
+                x = self.recall(x, state[:, :32], obs[:, -32:], memory[:, t])
             transition, layout = self.transition(x)
             if return_layout:
                 layouts.append(layout)

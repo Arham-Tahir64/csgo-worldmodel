@@ -8,6 +8,7 @@ from experiment_v21 import TimedWorld, ARMS
 from video_v22 import Renderer
 from experiment_v24 import LayoutWorld, build
 from experiment_v25 import ordered_features
+from experiment_v26 import load
 
 
 class TestWorld(unittest.TestCase):
@@ -101,6 +102,20 @@ class TestWorld(unittest.TestCase):
         self.assertFalse(torch.equal(ordered_features(x.flip(-1)), scores))
         scores.abs().mean().backward()
         self.assertGreater(float(x.grad.abs().min()), 0.)
+
+    @torch.no_grad()
+    def test_memory(self):
+        parent = {"ema": self.model.state_dict(), "model_kind": "video_v20"}
+        first = load("evolving", parent)
+        torch.testing.assert_close(self.model(**self.b), first(**self.b), atol=0, rtol=0)
+        first.read[-1].weight.normal_(std=.02)
+        other = load("observed", {"ema": first.state_dict(), "model_kind": "video_v26"})
+        a, b = first(**self.b), other(**self.b)
+        torch.testing.assert_close(a[:, :1], b[:, :1], atol=0, rtol=0)
+        self.assertFalse(torch.equal(a[:, 1:], b[:, 1:]))
+        later = dict(self.b, delta=self.b["delta"].clone())
+        later["delta"][:, 4:] += 40
+        torch.testing.assert_close(b[:, :4], other(**later)[:, :4], atol=0, rtol=0)
 
 
 if __name__ == "__main__":
