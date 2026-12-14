@@ -1,14 +1,16 @@
-"""GPU checks on the trained checkpoints. Assumes the documented seed-20 run."""
+"""GPU checks on trained V19–V26 checkpoints using the documented training seeds."""
 import torch
 
 from cache_v4 import digest
 from cache_v13 import BASE
 from experiment_v21 import ARMS, Controls, TimedWorld
+from experiment_v24 import LayoutWorld
 from screen import validation
 from train_v19 import features
 from train_v20 import inputs, checkpoint, ContinuousWorld
 from video_v3 import video_comparison
 from video_v22 import Renderer
+from video_v26 import SceneMemory
 
 
 @torch.no_grad()
@@ -23,7 +25,8 @@ def verify():
     print("V19: D invariant to changed targets, C sensitive as expected")
 
     def load(net, name, version):
-        saved = torch.load(checkpoint(name, 20, version), weights_only=True, map_location="cpu")
+        seed = version if version >= 24 else 20
+        saved = torch.load(checkpoint(name, seed, version), weights_only=True, map_location="cpu")
         if version >= 22:
             assert saved["parent"] == digest(checkpoint("direct", 20))
         net.load_state_dict(saved["ema"])
@@ -64,6 +67,12 @@ def verify():
         check(name, load(Renderer(name == "diffusion"), name, 22), x)
     for name in ("local", "temporal"):
         check(name, load(Renderer(True, temporal=name == "temporal"), name, 23), x)
+    for name in ("free", "layout"):
+        check(name, load(LayoutWorld(name == "layout"), name, 24), x)
+    for name in ("plain", "distribution"):
+        check(name, load(ContinuousWorld(), name, 25), x)
+    for name in ("evolving", "observed"):
+        check(name, load(SceneMemory(name == "observed"), name, 26), x)
 
 
 if __name__ == "__main__":

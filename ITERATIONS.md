@@ -116,3 +116,34 @@ $py = ".\.vae-venv\Scripts\python.exe"
 ```
 
 The last command draws 125, 250, 500 and 1,000 ms predictions for a historical validation index with new matched noise. Look in `data/audit/spatial-dreamer/` for grids, per-window metrics and learning curves. Checkpoints remain local under `data/checkpoints/`. The V20 trainer stores optimizer and sampler state for resume. V22/V23 checkpoints contain EMA weights for inference. All runs were serialized on one RTX 4060. Peak PyTorch training reservation across these screens was 1,656 MiB, excluding the desktop, driver and other processes.
+
+## V24–V26 · Follow-up screens
+
+These tests reuse the 25k V20 direct EMA and update the full predictor with a fresh optimizer for another 5k steps per arm. Each pair shares a seed, the same balanced pool, initialization and batch order. The seeds are 24, 25 and 26 respectively. These comparisons isolate the intervention within each pair. Cross-version comparisons also reflect training order. No V22 or V23 renderer participates.
+
+### V24 · Global appearance and spatial layout
+
+A diagnostic replaced a 4×7 average-pooled component of the forecast **after** rollout with part of the target. The global component contains four channel means. The spatial component subtracts those means. This tests access to a coarse latent map, which carries appearance information as well as geometry. It does not establish the value of depth labels.
+
+| Access to future information | 1 s MAE ↓ | Long travel ↓ | 1 s alignment ↑ |
+|---|---:|---:|---:|
+| None, V20 | 26.34 | 33.10 | .135 |
+| Four channel means | 21.31 | 25.63 | .133 |
+| Centered 4×7 spatial map | 22.79 | 28.19 | .153 |
+| Both | 16.31 | 18.52 | .151 |
+
+The actual predictors only received observations and controls. Two 1,010,468-parameter branches predicted a 4×7 map inside each recurrent transition. A learned projection, initially zero, fed that map into the dynamics. Only the supervised arm added separate training losses on the predicted means and centered map. Both initially matched V20 exactly. Supervision increased long-travel error by 0.18 [−0.21, +0.59] against the same-size free branch. At one second the supervised model's output had mean-channel error .1080 and spatial error .1570 compared with V20's .1047 and .1566. Reject this branch. A correct coarse map is informative, but the auxiliary task did not make one predictable.
+
+### V25 · Regional appearance
+
+The original V4 used sparse, pointwise ResNet features to train a refiner. V25 instead trains the recurrent model itself. Once per update, decode one predicted latent and the corresponding target through the frozen VAE. Rotate the supervised horizon from 1 through 8. Sort activations separately per channel and quadrant at two scales of a frozen ResNet-18. This measures a difference in local feature distributions while tolerating small displacements. The latent forecast loss still anchors position. Evaluate separately with SqueezeNet LPIPS. Compare to the unchanged V20 objective for equal additional updates. Seek at least 5% lower LPIPS with no more than 1% extra endpoint error and no more than .01 lower alignment.
+
+### V26 · Memory during turns
+
+V20's MAE on long travel without large turns was 30.22 against V10's 33.09. On the 18 large-turn windows V20 was essentially tied at 36.47 versus 36.49. Test whether absolute camera changes and an enduring observation help. At every step, condition attention queries on current and cumulative camera changes. The control builds its keys and values from the current recurrent appearance. The challenger uses the last real observation's encoded appearance throughout. All features and tokens have fixed spatial indices. There is no coordinate transformation. This matches the information available at step one and isolates the memory source thereafter.
+
+Require at least 5% lower endpoint error on the 18 windows with cumulative yaw excursions of at least 30°, a gain of at least five percentage points for both-direction sign recovery on the 82 large single-step turns, and at most 1% extra endpoint error on the 46 remaining windows. All comparisons are paired against the evolving-memory arm. This is an exploratory screen on one match.
+
+### Locked V25 check
+
+V25 cleared its paired screening rule. The distribution variant reached 26.00 endpoint error against 26.19 plain and .268 clip LPIPS against .382. Confirm that exact checkpoint on the previously reserved 512 windows. Compare V10 at strength .75 with sampling seeds 17 and 42, V20 direct, V25 plain and V25 distribution. Do not choose strength, checkpoint or hyperparameters on this panel. Evaluate **only the one-second endpoint**, using decoded MAE as primary and endpoint LPIPS, alignment and relative edge strength as secondary. Report paired round clusters, and treat this as a check within the same match. It cannot substitute for an independent test. The stress panel has 128 windows per group with turns taking precedence. Its long-travel stratum therefore excludes large turns.
