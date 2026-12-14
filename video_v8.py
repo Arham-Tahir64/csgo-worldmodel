@@ -160,12 +160,15 @@ class VideoV8(VideoV5):
             return super().sample(batch, noise, strength)
 
     @torch.no_grad()
-    def forecast(self, batch, noise, strength=.75):
+    def forecast(self, batch, noise, strength=.75, transition=None):
         ctx, delta = batch["context"].cuda().float(), batch["delta"].cuda().float()
         buttons = batch["buttons"].cuda()
         frozen = self.parent.prepare(recent(batch))
         base = frozen[0]
         aux, motion = self.denoiser.prepare(ctx, delta, buttons, zero_motion=self.zero_motion)
+        if transition is not None:
+            base = transition(frozen, ctx, delta, buttons, motion)
+            frozen = (base, *frozen[1:])
         if self.reverse_motion:
             key, value, controls, last = aux
             aux = (key, value, torch.cat((controls[..., :8], -controls[..., 8:]), -1), last)

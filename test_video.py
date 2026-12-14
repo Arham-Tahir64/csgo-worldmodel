@@ -90,7 +90,18 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
             delta2 = delta.clone()
             delta2[:, -1, 0] += 90
             torch.testing.assert_close(v[:, :-1], memory.observe(context, delta2, buttons)[-1][:, :-1])
-            if hasattr(model, "zero_motion"):
+            if hasattr(model, "dynamics"):
+                assert not any(p.requires_grad for p in model.denoiser.parameters())
+                def disable_transition(_, args, output):
+                    return args[1]
+                with model.dynamics.register_forward_hook(disable_transition):
+                    torch.testing.assert_close(model.sample(inputs, noise), parent)
+                def zero_velocity(_, args):
+                    return (*args[:2], torch.zeros_like(args[2]), *args[3:])
+                with model.dynamics.register_forward_pre_hook(zero_velocity):
+                    assert (model.sample(inputs, noise)-original).abs().mean() > 1e-7
+                print("Passed V10 recovery and recurrent motion checks")
+            elif hasattr(model, "zero_motion"):
                 model.zero_motion = True
                 calls = []
                 with model.denoiser.register_forward_hook(lambda *args: calls.append(1)):

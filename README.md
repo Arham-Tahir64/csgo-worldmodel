@@ -242,6 +242,27 @@ foreach ($seed in 17,42) {
 
 The final command loads all five 25k checkpoints and renders the first full-history example for each travel category and a large turn at seed 17. Find the comparison in `data/audit/spatial-dreamer/v7-v12-validation.png`.
 
+### V13 recurrent dynamics
+
+Build a balanced cache once using V10. Each of four groups supplies 8,192 unique train windows. Peak cumulative yaw of at least 30 degrees defines the turn group. The remaining groups use net displacement below 15, from 15 to below 100, or at least 100 game units. Recorded positions are only used for selecting training windows and scoring forecasts.
+
+V13 initializes a second recurrent state from the last observation and Dreamer's first imagined state. It consumes predicted movement, controls and the frozen coarse prediction at each step. It learns an eight-step correction before diffusion using latent, layout and temporal losses. The original V10 sampler is embedded for matched comparisons. Future images only enter the loss during training.
+
+```powershell
+.\.vae-venv\Scripts\python cache_v13.py
+.\.vae-venv\Scripts\python train_v13.py --version 13 --steps 25000
+$checkpoint = "data/checkpoints/video-v13.pt"
+.\.vae-venv\Scripts\python test_video.py --checkpoint $checkpoint
+.\.vae-venv\Scripts\python preview.py --checkpoint $checkpoint
+foreach ($seed in 17,42) {
+    .\.vae-venv\Scripts\python evaluate_video.py --checkpoint $checkpoint --seed $seed
+    .\.vae-venv\Scripts\python evaluate_turns.py --checkpoint $checkpoint --seed $seed
+}
+.\.vae-venv\Scripts\python compare_video.py video-v13
+```
+
+Use `--resume` with the same version to resume training. The default batch is four and `--eager` disables CUDA graph capture. The comparison measures errors in the coarse latent forecast before diffusion separately from the final decoded pixel errors.
+
 ### Dataset sizes
 
 | Tiny split | Matches | Clips | 8 fps frames | Valid next-frame windows | Valid 20-second windows |

@@ -34,7 +34,7 @@ def evaluate(path, seed, strength, split="val", zero_motion=False):
     OUT.mkdir(parents=True, exist_ok=True)
     name = f"{path.stem}-{saved['step']}-seed{seed}-strength{strength:g}"
     if zero_motion:
-        if not hasattr(model, "zero_motion"):
+        if not hasattr(model, "zero_motion") or hasattr(model, "dynamics"):
             raise ValueError("This checkpoint has no translation-conditioned denoiser")
         model.zero_motion = True
         name += "-zero-motion"
@@ -80,7 +80,16 @@ def evaluate(path, seed, strength, split="val", zero_motion=False):
                 error = (vel.sum(1)*SCALE - displacement).norm(dim=1)
                 for row, e, d in zip(records, error.tolist(), displacement.norm(dim=1).tolist()):
                     row.update(video_position_error=e, true_distance=d)
-            if hasattr(model, "zero_motion") and not zero_motion:
+            if hasattr(model, "dynamics"):
+                def coarse_errors(_, args, output):
+                    for key, pred in (("baseline", args[1]), ("video", output)):
+                        err = (pred - truth).abs().mean((2, 3, 4))
+                        for row, values in zip(records, err.tolist()):
+                            row[f"{key}_coarse"] = mean(values)
+                            row[f"{key}_coarse_last"] = values[-1]
+                with model.dynamics.register_forward_hook(coarse_errors):
+                    recurrent_prediction = generate("video", batch, initial)
+            elif hasattr(model, "zero_motion") and not zero_motion:
                 # Use the very same ticks and noise. Decode only the endpoint for this control.
                 model.zero_motion = True
                 try:
@@ -102,7 +111,8 @@ def evaluate(path, seed, strength, split="val", zero_motion=False):
             frames = {}
             reversed_frames = {}
             for kind in ("baseline", "video"):
-                prediction = generate(kind, batch, initial)
+                prediction = (recurrent_prediction if kind == "video" and hasattr(model, "dynamics")
+                              else generate(kind, batch, initial))
                 frames[kind] = prediction.unflatten(0, (b, HORIZON))
                 pred = pixels(prediction).unflatten(0, (b, HORIZON))
                 detail[kind].append(frame_metrics(pred.flatten(0, 1) / 255, target.flatten(0, 1) / 255))

@@ -1,0 +1,110 @@
+"""Train recurrent dynamics from cached, balanced, open-loop V10 inputs."""
+import argparse
+from copy import deepcopy
+from pathlib import Path
+from time import perf_counter
+
+import torch
+
+from cache_v4 import digest
+from cache_v13 import BASE, ROLLOUTS
+from cs2_data import ROOT
+from video_v13 import DYNAMICS
+
+
+def train(args):
+    path = args.checkpoint
+    if path.exists() and not args.resume:
+        raise SystemExit(f"{path} exists. Use --resume or choose a different checkpoint")
+    torch.manual_seed(131)
+    rng = torch.Generator().manual_seed(131)
+    saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
+    if saved["model_kind"] != (args.kind if args.resume else "video_v10"):
+        raise ValueError("Unexpected checkpoint version")
+    sha = saved["v10_hash"] if args.resume else digest(args.base)
+    cache = torch.load(args.cache, mmap=True, map_location="cpu", weights_only=True)
+    if cache["sha"] != sha or (args.resume and not torch.equal(saved["indices"], cache["indices"])):
+        raise ValueError("Mismatched V10 cache or training indices")
+    parent = saved["v10"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
+    data = {k: x.cuda() for k, x in cache["tensors"].items()}
+    net = DYNAMICS[args.kind]().cuda()
+    ema = deepcopy(net).eval().requires_grad_(False)
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-4, fused=True)
+    start = 0
+    if args.resume:
+        start = saved["step"]
+        opt.load_state_dict(saved["optimizer"])
+        net.load_state_dict(saved["model"])
+        ema.load_state_dict(saved["ema"])
+        rng.set_state(saved["sampler"])
+    if start >= args.steps:
+        raise SystemExit(f"Already at {start} steps")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    print(f"{sum(p.numel() for p in net.parameters()):,} parameters, batch {args.batch_size}, "
+          f"{len(cache['indices'])} windows", flush=True)
+    index = torch.zeros(args.batch_size, device="cuda", dtype=torch.long)
+
+    def backward():
+        opt.zero_grad(set_to_none=True)
+        b = {k: x.index_select(0, index).float() for k, x in data.items()}
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            pred = net(**{k: x for k, x in b.items() if k != "target"})
+            loss = net.objective(pred, b)
+        loss.backward()
+        return loss.detach()
+
+    running = torch.zeros((), device="cuda")
+    params, avg = list(net.parameters()), list(ema.parameters())
+    graph = None
+    if not args.eager:
+        # Warm-up and capture only gradients. No optimizer steps or sampler advances.
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for _ in range(4):
+                backward()
+        torch.cuda.current_stream().wait_stream(stream)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream):
+            loss = backward()
+    clock, last = perf_counter(), start
+    for step in range(start+1, args.steps+1):
+        index.copy_(torch.randint(len(cache["indices"]), (args.batch_size,), generator=rng))
+        if graph is None:
+            loss = backward()
+        else:
+            graph.replay()
+        torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
+        opt.step()
+        with torch.no_grad():
+            torch._foreach_lerp_(avg, params, max(.005, 1/step))
+            running.add_(loss)
+        if step == start+1 or step % 1000 == 0 or step == args.steps:
+            print(f"step {step} mean loss {running.item()/(step-last):.5f} elapsed {perf_counter()-clock:.1f}s "
+                  f"reserved {torch.cuda.max_memory_reserved()/2**20:.0f} MiB", flush=True)
+            running.zero_()
+            last = step
+        if step % 2500 == 0 or step == args.steps:
+            tmp = path.with_suffix(".pt.tmp")
+            torch.save(dict(model_kind=args.kind, step=step, v10=parent, v10_hash=sha, probe=saved["probe"],
+                            indices=cache["indices"], model=net.state_dict(), ema=ema.state_dict(),
+                            optimizer=opt.state_dict(), sampler=rng.get_state()), tmp)
+            tmp.replace(path)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", type=Path, default=BASE)
+    parser.add_argument("--cache", type=Path, default=ROLLOUTS)
+    parser.add_argument("--version", type=int, default=13, choices=[int(k[7:]) for k in DYNAMICS])
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--steps", type=int, default=25000)
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--eager", action="store_true", help="Disable CUDA graph capture")
+    args = parser.parse_args()
+    if min(args.batch_size, args.steps) < 1:
+        parser.error("Batch size and steps must be positive")
+    args.kind = f"video_v{args.version}"
+    args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
+    train(args)

@@ -105,7 +105,8 @@ class VideoV3(VideoModel):
 
 
 MOTION_VIDEO = ("video_v8", "video_v9", "video_v10", "video_v11", "video_v12")
-LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO)
+RECURRENT_VIDEO = ("video_v13",)
+LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO, *RECURRENT_VIDEO)
 VIDEO_KINDS = ("video", "video_v3", *LONG_VIDEO)
 
 
@@ -121,6 +122,10 @@ def evaluation_window(data, index, saved):
 
 def video_comparison(saved):
     """Return the evaluated model and its exact parent sampler at the original precision."""
+    if saved["model_kind"] in RECURRENT_VIDEO:
+        from video_v13 import RecurrentVideo
+        model = RecurrentVideo(saved).eval()
+        return model, model.baseline_v10, f"V10 step {saved['v10']['step']}", saved["model_kind"][6:].upper()
     if saved["model_kind"] in MOTION_VIDEO:
         from video_v8 import VideoV8
         from video_v11 import VideoV11

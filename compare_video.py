@@ -40,6 +40,18 @@ def summarize(path, step, seeds, strength, split):
         endpoint = mean(r["metrics"]["video_position_error"] for r in rows)
         print(f"Mean endpoint error {endpoint:.2f}, "
               f"stationary baseline {rows[0]['metrics']['true_distance']:.2f}")
+    if "video_coarse" in rows[0]["metrics"]:
+        for key in ("baseline", "video"):
+            print(f"{rows[0][key]} latent MAE before diffusion {metric('coarse'):.4f}, "
+                  f"at one second {metric('coarse_last'):.4f}")
+        for low, high in ((0, 15), (15, 100), (100, float("inf"))):
+            pairs = [pair for pair in zip(*(r["rows"] for r in rows))
+                     if low <= pair[0]["true_distance"] < high]
+            if pairs:
+                base, full = ([mean(w[k] for w in pair) for pair in pairs]
+                              for k in ("baseline_last", "video_last"))
+                print(f"{low} to <{high} units at 1 s: {mean(base):.3f} -> {mean(full):.3f}, "
+                      f"wins {sum(a < b for a, b in zip(full, base))}/{len(full)}")
     if "zero_xyz_last" in rows[0]["rows"][0]:
         print("One-second pixel MAE by recorded distance (lower is better)")
         print("distance     windows  baseline  zero XYZ  predicted XYZ   wins vs baseline / zero")
