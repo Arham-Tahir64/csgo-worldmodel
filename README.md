@@ -1,5 +1,7 @@
 # CS2 world-model data
 
+See the [plateau analysis and experiment plan](PLATEAU.md) for the controlled V10 comparisons, state reconstruction audit, data coverage, research, and proposed criteria for the next architecture.
+
 **Selected checkpoint** — V10 after 25,000 updates on top of V9. V17 had the lowest mean pixel error in this round but generated less motion and weaker edges. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V18 comparison, limitations and commands, and the [research review](RESEARCH.md) for the decoder and evaluation decisions. Model weights, cached data and generated previews stay in the ignored `data/` directory.
 
 ```powershell
