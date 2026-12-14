@@ -6,6 +6,7 @@ import torch
 from experiment_v32 import objective
 from video_v20 import ContinuousWorld
 from video_v32 import initialize, spatial_loss
+from experiment_v34 import initialize as controlled
 
 
 class TestGeometry(unittest.TestCase):
@@ -26,6 +27,22 @@ class TestGeometry(unittest.TestCase):
             self.assertGreater(float(net.inject.weight.grad.norm()), 0)
             self.assertTrue(all(p.grad is None for p in net.parameters() if not p.requires_grad))
             self.assertLess(float(spatial_loss(y, y)), .00001)
+
+    def test_controlled_start(self):
+        model = controlled(self.saved, "protected")
+        torch.testing.assert_close(model(**self.x), self.parent(**self.x), rtol=0, atol=0)
+        with torch.no_grad():
+            model.inject.weight.normal_(std=.05)
+        y = model(**self.x)
+        future = dict(self.x, buttons=self.x["buttons"].clone())
+        future["buttons"][:, 3:] = 1-future["buttons"][:, 3:]
+        changed = model(**future)
+        torch.testing.assert_close(y[:, :3], changed[:, :3], rtol=0, atol=0)
+        self.assertFalse(torch.equal(y[:, 3:], changed[:, 3:]))
+        y.abs().mean().backward()
+        for name, p in model.named_parameters():
+            if p.requires_grad:
+                self.assertTrue(torch.isfinite(p.grad).all(), name)
 
     @torch.no_grad()
     def test_causal_memory(self):

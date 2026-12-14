@@ -9,7 +9,7 @@ from motion_v27 import sequence_loss
 from video_v32 import initialize
 
 
-def criterion(arm):
+def criterion(arm, *, protect=None):
     saved = torch.load(PATH, weights_only=True, map_location="cpu")
     assert saved["parent"] == digest(BASE)
     projector = proxy().eval().requires_grad_(False)
@@ -23,6 +23,8 @@ def criterion(arm):
             a = gradients(projector(pred.flatten(0, 1)))
             t = gradients(projector(y.flatten(0, 1)))
             position = (1-F.cosine_similarity(a, t, dim=1)).mean()
+        if protect is not None:
+            loss = loss+protect(net, x, pred, a, t)
         return loss+.5*position
 
     return objective
