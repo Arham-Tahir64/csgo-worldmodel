@@ -41,12 +41,12 @@ class SceneWorld(ContinuousWorld):
 
 
 def initialize(saved, arm):
-    net = SceneWorld(arm == "prefix")
+    net = SceneWorld(arm != "instant")
     if saved["model_kind"] == "video_v31":
         missing, unexpected = net.load_state_dict(saved["ema"], strict=False)
         assert not unexpected and set(missing) == {k for k, p in net.named_parameters() if p.requires_grad}
     else:
-        assert saved["model_kind"] == "video_v32" and saved["arm"] == arm
+        assert saved["model_kind"] in ("video_v32", "video_v33") and saved["arm"] == arm
         net.load_state_dict(saved["ema"])
     return net
 

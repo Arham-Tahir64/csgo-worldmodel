@@ -85,7 +85,7 @@ def evaluate(args, parent, arms, version, factory):
     summarize(tag, models)
 
 
-def run(version, arms, factory, loss):
+def run(version, arms, factory, loss, *, make_loss=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=32)
@@ -101,8 +101,10 @@ def run(version, arms, factory, loss):
         assert torch.equal(ids, parent["indices"])
         val = [({k: v.cuda() for k, v in inputs(b).items()}, b["target"].cuda().float()) for b in validation()]
         for arm in names:
+            criterion = make_loss(arm) if make_loss else loss
             train(arm, args, ids, data, val, version=version, factory=lambda: factory(parent, arm),
-                  parent=digest(BASE), objective=loss)
+                  parent=digest(BASE), objective=criterion)
+            del criterion
             torch.cuda.empty_cache()
         del data, val
     evaluate(args, parent, names, version, factory)
