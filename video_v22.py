@@ -7,7 +7,7 @@ from diffusion_decoder import DenoiseBlock, euler_residual
 
 
 class Renderer(nn.Module):
-    def __init__(self, stochastic):
+    def __init__(self, stochastic, *, temporal=None):
         super().__init__()
         self.stochastic = stochastic
         self.register_buffer("freq", torch.logspace(-1, 1, 16))
@@ -18,6 +18,11 @@ class Renderer(nn.Module):
         self.head = nn.Conv2d(64, 4, 3, padding=1)
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
+        self.temporal = temporal
+        if temporal is not None:
+            self.links = nn.ModuleList(nn.Conv2d(64, 64, 1, bias=False) for _ in self.blocks)
+            for link in self.links:
+                nn.init.zeros_(link.weight)
 
     @staticmethod
     @torch.no_grad()
@@ -36,8 +41,14 @@ class Renderer(nn.Module):
         time = self.horizon.repeat(len(noisy)//8)[:, None]
         code = self.condition(torch.cat((phase.sin(), phase.cos(), time, controls), 1))
         x = self.stem(torch.cat((images, noisy/norm), 1))
-        for block in self.blocks:
+        for i, block in enumerate(self.blocks):
             x = block(x, code)
+            if self.temporal is not None:
+                src = x
+                if self.temporal:
+                    clip = x.unflatten(0, (-1, 8))
+                    src = torch.cat((clip[:, :1], clip[:, :-1]), 1).flatten(0, 1)
+                x = x+self.links[i](src)
         out = self.head(x).float()
         if self.stochastic:
             return (.6/norm).square()*noisy+(sigma*.6/norm)*out

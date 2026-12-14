@@ -19,14 +19,15 @@ from video_v22 import Renderer
 BASE = checkpoint("direct", 20)
 
 
-def fit(world, name, args, ids, data):
-    path = checkpoint(name, args.seed, 22)
+def fit(world, name, args, ids, data, *, version=22):
+    path = checkpoint(name, args.seed, version)
     if path.exists():
         raise FileExistsError(path)
     torch.manual_seed(args.seed)
     rng = torch.Generator().manual_seed(args.seed)
     random = torch.Generator(device="cuda").manual_seed(args.seed)
-    model = Renderer(name == "diffusion").cuda()
+    temporal = (name == "temporal") if version == 23 else None
+    model = Renderer(name != "deterministic", temporal=temporal).cuda()
     ema = deepcopy(model).eval().requires_grad_(False)
     opt = torch.optim.AdamW(model.parameters(), lr=.0003, fused=True)
     params, avg = list(model.parameters()), list(ema.parameters())
@@ -59,7 +60,12 @@ def fit(world, name, args, ids, data):
     for step in range(1, args.steps+1):
         index.copy_(torch.randint(len(ids), (4,), generator=rng))
         noise.normal_(generator=random)
-        sigma.normal_(-.8, 1.2, generator=random).exp_().clamp_(.015, 5.)
+        if version == 23:
+            # All eight samples share the current Euler noise level at inference.
+            levels = torch.randn(4, 1, 1, 1, device="cuda", generator=random)
+            sigma.copy_((levels*1.2-.8).exp().clamp_(.015, 5.).repeat_interleave(8, 0))
+        else:
+            sigma.normal_(-.8, 1.2, generator=random).exp_().clamp_(.015, 5.)
         graph.replay()
         torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
         opt.step()
@@ -73,8 +79,23 @@ def fit(world, name, args, ids, data):
             curve.append(row)
             running.zero_()
             last = step
-    torch.save(dict(model_kind="video_v22", arm=name, seed=args.seed, parent=digest(BASE),
+    torch.save(dict(model_kind=f"video_v{version}", arm=name, seed=args.seed, parent=digest(BASE),
                     step=args.steps, ema=ema.state_dict(), indices=ids, curve=curve), path)
+
+
+def reader(world, model, strength):
+    # Each pair of opposite-control calls gets identical starting noise.
+    gen = torch.Generator(device="cuda").manual_seed(17)
+    pending = None
+    def sample(**x):
+        nonlocal pending
+        if pending is None:
+            noise = pending = torch.randn(len(x["context"])*8, 4, 16, 28, device="cuda", generator=gen)
+        else:
+            noise, pending = pending, None
+        prepared = model.prepare(world, x)
+        return prepared[0]+strength*model.sample(prepared, noise)
+    return sample
 
 
 @torch.no_grad()
@@ -93,21 +114,7 @@ def evaluate(world, args):
     probe = TurnProbe().cuda().eval()
     probe.load_state_dict(torch.load(ROOT/"checkpoints/video-v15.pt", weights_only=True, map_location="cpu")["probe"])
 
-    def reader(model, strength):
-        # Each pair of opposite-control calls gets identical starting noise.
-        gen = torch.Generator(device="cuda").manual_seed(17)
-        pending = None
-        def sample(**x):
-            nonlocal pending
-            if pending is None:
-                noise = pending = torch.randn(len(x["context"])*8, 4, 16, 28, device="cuda", generator=gen)
-            else:
-                noise, pending = pending, None
-            prepared = model.prepare(world, x)
-            return prepared[0]+strength*model.sample(prepared, noise)
-        return sample
-
-    candidates = {"V20": world, "det": reader(det, 1.), "edm65": reader(edm, .65), "edm": reader(edm, 1.)}
+    candidates = {"V20": world, "det": reader(world, det, 1.), "edm65": reader(world, edm, .65), "edm": reader(world, edm, 1.)}
     direction = turns(probe, candidates, inputs)
     print(direction, flush=True)
     (OUT/(tag+"-controls.json")).write_text(json.dumps(dict(turns=direction, weights=info), indent=2))

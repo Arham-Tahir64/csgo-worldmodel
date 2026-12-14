@@ -59,10 +59,12 @@ class TestWorld(unittest.TestCase):
         noise = torch.randn(16, 4, 16, 28)
         later = noise.reshape(2, 8, 4, 16, 28).clone()
         later[:, 3:] *= -1
-        for stochastic in (True, False):
-            net = Renderer(stochastic)
+        for stochastic, temporal in ((True, None), (False, None), (True, True), (True, False)):
+            net = Renderer(stochastic, temporal=temporal)
             with torch.no_grad():
                 net.head.weight.normal_(std=.01)
+                for link in getattr(net, "links", ()):
+                    link.weight.normal_(std=.01)
             loss = net.objective(prepared, torch.randn_like(prepared[0]), noise, torch.ones(16, 1, 1, 1))
             loss.backward()
             self.assertTrue(all(torch.isfinite(p.grad).all() for p in net.parameters()))
@@ -70,6 +72,11 @@ class TestWorld(unittest.TestCase):
             a, c = net.sample(prepared, noise), net.sample(prepared, later.flatten(0, 1))
             torch.testing.assert_close(a[:, :3], c[:, :3], rtol=0, atol=0)
             self.assertEqual(torch.equal(a, c), not stochastic)
+            if stochastic:
+                early = noise.reshape(2, 8, 4, 16, 28).clone()
+                early[:, 0] *= -1
+                d = net.sample(prepared, early.flatten(0, 1))
+                self.assertEqual(torch.equal(a[:, 1:], d[:, 1:]), not temporal)
 
 
 if __name__ == "__main__":

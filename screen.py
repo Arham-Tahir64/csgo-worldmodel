@@ -90,7 +90,7 @@ def validation():
 
 
 @torch.no_grad()
-def measure(vae, forecasts, name):
+def measure(vae, forecasts, name, extra=None):
     def pixels(z):
         return torch.cat([decode(vae, x) for x in z.flatten(0, 1).split(8)]).unflatten(0, z.shape[:2])*255
 
@@ -111,6 +111,8 @@ def measure(vae, forecasts, name):
                           align=F.cosine_similarity(g, gt, dim=2), edge=g.abs().mean(2),
                           target_edge=gt.abs().mean(2), change=pred.diff(dim=1).abs().mean((1, 2, 3, 4)),
                           **signed_motion(pred, target, anchor))
+            if extra:
+                scores.update(extra(pred/255, target/255))
             for row in rows:
                 row[key] = {}
             for metric, values in scores.items():
@@ -131,6 +133,8 @@ def measure(vae, forecasts, name):
                            edges=x["edge"].mean()/x["target_edge"].mean(), signed=x["signed"].mean(),
                            shifted=x["shifted"].mean(), change=x["change"].mean(), rgb=x["rgb"][:, -1].mean(),
                            curve=x["mae"].mean(0).tolist())
+        if extra:
+            report[key].update({k: x[k].mean() for k in ("lpips", "lpips_last", "static_excess")})
         print(key, {k: round(v, 5) for k, v in report[key].items() if k != "curve"}, flush=True)
     (OUT/(name+".json")).write_text(json.dumps(dict(report=report, rows=records), indent=2, allow_nan=False))
     return report
