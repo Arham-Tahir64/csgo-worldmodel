@@ -5,6 +5,7 @@ import torch
 
 from video_v20 import ContinuousWorld
 from experiment_v21 import TimedWorld, ARMS
+from video_v22 import Renderer
 
 
 class TestWorld(unittest.TestCase):
@@ -52,6 +53,23 @@ class TestWorld(unittest.TestCase):
                 a, c = net(**b), net(**later)
                 torch.testing.assert_close(a[:, :5], c[:, :5], rtol=0, atol=0)
                 self.assertEqual(torch.equal(a[:, 5:], c[:, 5:]), arm == "aggregate")
+
+    def test_renderer(self):
+        prepared = Renderer.prepare(self.model, self.b)
+        noise = torch.randn(16, 4, 16, 28)
+        later = noise.reshape(2, 8, 4, 16, 28).clone()
+        later[:, 3:] *= -1
+        for stochastic in (True, False):
+            net = Renderer(stochastic)
+            with torch.no_grad():
+                net.head.weight.normal_(std=.01)
+            loss = net.objective(prepared, torch.randn_like(prepared[0]), noise, torch.ones(16, 1, 1, 1))
+            loss.backward()
+            self.assertTrue(all(torch.isfinite(p.grad).all() for p in net.parameters()))
+            self.assertTrue(all(p.grad is None for p in self.model.parameters()))
+            a, c = net.sample(prepared, noise), net.sample(prepared, later.flatten(0, 1))
+            torch.testing.assert_close(a[:, :3], c[:, :3], rtol=0, atol=0)
+            self.assertEqual(torch.equal(a, c), not stochastic)
 
 
 if __name__ == "__main__":
