@@ -20,12 +20,12 @@ def checkpoint_set(versions):
     for version, arm in versions:
         path = BASE if version == 25 else checkpoint(arm, 27, version)
         saved = torch.load(path, weights_only=True, map_location="cpu")
-        if version == 29:
+        if version in (29, 30):
             assert saved["parent"] == digest(checkpoint("joint", 27, 28))
         elif version != 25:
             assert saved["parent"] == digest(BASE)
         assert saved["arm"] == arm and saved["model_kind"] == f"video_v{version}"
-        name = f"V{version}"
+        name = "V29 calibration" if arm == "calibration" else f"V{version}"
         models[name] = build(saved).cuda().eval()
         hashes[name] = digest(path)
     return models, hashes
@@ -58,13 +58,13 @@ def draw(vae, index, forecasts, target, tag):
     write_video(OUT/f"{tag}-{index}-slow.mp4", [p for p in panels for _ in range(4)])
     for name, images in columns.items():
         if name != "Decoded target":
-            write_video(OUT/f"{name.lower()}-prediction-{index}.mp4", images)
+            write_video(OUT/f"{name.lower().replace(' ', '-')}-prediction-{index}.mp4", images)
 
 
 @torch.no_grad()
 def review(versions, index):
     models, hashes = checkpoint_set(versions)
-    tag = "movement-"+"-".join(str(v) for v, _ in versions)
+    tag = "movement-"+"-".join(k.lower()[1:].replace(" ", "-") for k in models)
     vae = load_vae()
     records = []
     for b in validation():
@@ -112,8 +112,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=int, default=5352)
     parser.add_argument("--v29", choices=("calibration", "relations"))
+    parser.add_argument("--v30", action="store_true")
     args = parser.parse_args()
     versions = [(25, "distribution"), (27, "motion"), (28, "joint")]
     if args.v29:
         versions.append((29, args.v29))
+    if args.v30:
+        versions.append((30, "focused"))
     review(versions, args.index)

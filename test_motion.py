@@ -38,6 +38,9 @@ class MotionTests(unittest.TestCase):
         loss.backward()
         self.assertTrue(torch.isfinite(frozen.grad).all())
         self.assertGreater(float(frozen.grad.norm()), 0.)
+        mask = torch.ones(2, 7)
+        torch.testing.assert_close(relation_loss(frozen, self.y, mask), loss)
+        self.assertEqual(float(relation_loss(frozen, self.y, mask*0)), 0.)
 
     def test_train_and_causality(self):
         net = initialize({"ema": ContinuousWorld().state_dict()})

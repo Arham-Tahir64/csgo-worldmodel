@@ -10,13 +10,14 @@ def matches(x):
     return features[:, :-1].transpose(-2, -1) @ features[:, 1:]
 
 
-def relation_loss(pred, real):
+def relation_loss(pred, real, weights=None):
     # Match forward and backward distributions over column pairs and over row pairs.
     # The score matrices are only used in a loss. They never index or mix image features.
     def divergence(a, b):
         p = F.log_softmax(a.float()*8, dim=-1)
         q = F.log_softmax(b.float()*8, dim=-1)
-        return (q.exp()*(q-p)).sum(-1).mean()
+        score = (q.exp()*(q-p)).sum(-1).mean(-1)
+        return score.mean() if weights is None else (score*weights).mean()
     loss = 0.
     for a, b in ((pred, real), (pred.transpose(-1, -2), real.transpose(-1, -2))):
         u, v = matches(a), matches(b)
@@ -24,7 +25,7 @@ def relation_loss(pred, real):
     return loss*.25
 
 
-def action_objective(net, b, target, *, relations):
+def action_objective(net, b, target, *, relations, reference=None):
     from motion_v27 import sequence_loss
     pred, state, initial = net.rollout(**b)
     anchor = b["context"][:, -1:].float()
@@ -35,6 +36,14 @@ def action_objective(net, b, target, *, relations):
         return F.avg_pool2d(d, 2)
     p, t = change(pred), change(target)
     loss = loss+.8*((p-t).relu()*torch.exp(-5*t)).mean()
+    weights = None
+    if reference is not None:
+        # Apply the correspondence loss on active turns. Retain V28 on quiet views.
+        weights = (b["delta"][..., 0].abs()/12).clamp(max=1)
+        with torch.no_grad():
+            teacher = reference(**b)
+        deviation = (pred-teacher).abs().mean((2, 3, 4))
+        loss = loss+.35*((1-weights)*deviation).mean()
     if not relations:
         return loss
 
@@ -44,4 +53,4 @@ def action_objective(net, b, target, *, relations):
 
     with torch.no_grad():
         real = features(target)
-    return loss+.22*relation_loss(features(pred), real)
+    return loss+.22*relation_loss(features(pred), real, weights)
