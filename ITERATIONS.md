@@ -84,7 +84,7 @@ These are the historical 64 validation windows. Stochastic pixel metrics average
 
 - V22 deterministic reduced edge strength further. Full diffusion restored texture while placing edges less accurately, and exceeded V10's endpoint error by 2.32 [0.97, 3.68]. The 65% blend kept only 29% of V20's gain over V10 and missed the edge and flicker thresholds. In the seed-17 reversal test, full and 65% got 55/82 large turns correct versus 37/82 for V20.
 - V23 temporal reduced static excess by 21.9% against local and improved endpoint error by 0.44. It recovered 52/82 large turns versus 59/82 for local. It still had 2.48× V10's static excess and added 1.88 endpoint error [0.71, 3.09] versus V10. Stop this renderer series. No renderer passed the screen for a 25k continuation.
-- V20 direct is the strongest **coarse predictor** in this series. V10 remains the selected visual model. V20 failed the 70% detail requirement, LPIPS, motion magnitude, and the margin over persistence in alignment. The new 512-window balanced panel was reserved before training with nonoverlapping targets within each POV and a four-frame guard around the old 64/256 panels and the fit audit. It remains unscored. No test windows were used. The project still lacks independent new matches, multiple training seeds, a separate action reader and blind human preference data for promotion.
+- V20 direct is the strongest **coarse predictor** in this series. V10 remains the selected visual model. V20 failed the 70% detail requirement, LPIPS, motion magnitude, and the margin over persistence in alignment. The new 512-window balanced panel was reserved before training with nonoverlapping targets within each POV and a four-frame guard around the old 64/256 panels and the fit audit. It remained unscored through V23. The V25 confirmation below used it once. No test windows were used. The project still lacks independent new matches, multiple training seeds, a separate action reader and blind human preference data for promotion.
 
 ### Next decision
 
@@ -111,7 +111,6 @@ $py = ".\.vae-venv\Scripts\python.exe"
 & $py compare_screens.py v20-20-25000-5000 direct
 & $py compare_screens.py v23-20-5000 "temporal 17" "temporal 42"
 & $py test_v20.py
-& $py verify_iterations.py
 & $py preview_iterations.py --index 5352 --seed 17
 ```
 
@@ -147,3 +146,51 @@ Require at least 5% lower endpoint error on the 18 windows with cumulative yaw e
 ### Locked V25 check
 
 V25 cleared its paired screening rule. The distribution variant reached 26.00 endpoint error against 26.19 plain and .268 clip LPIPS against .382. Confirm that exact checkpoint on the previously reserved 512 windows. Compare V10 at strength .75 with sampling seeds 17 and 42, V20 direct, V25 plain and V25 distribution. Do not choose strength, checkpoint or hyperparameters on this panel. Evaluate **only the one-second endpoint**, using decoded MAE as primary and endpoint LPIPS, alignment and relative edge strength as secondary. Report paired round clusters, and treat this as a check within the same match. It cannot substitute for an independent test. The stress panel has 128 windows per group with turns taking precedence. Its long-travel stratum therefore excludes large turns.
+
+### Follow-up results on the original 64
+
+| Model | 1 s MAE ↓ | Long travel ↓ | 1 s alignment ↑ | Edges ↑ | LPIPS ↓ | Both turn signs ↑ |
+|---|---:|---:|---:|---:|---:|---:|
+| V20 direct | 26.34 | 33.10 | .135 | 50.7% | .380 | 30/82 |
+| V24 free | 26.41 | 33.22 | .134 | 50.5% | .384 | 36/82 |
+| V24 layout | 26.46 | 33.40 | .134 | 50.4% | .383 | 37/82 |
+| V25 plain | 26.19 | 33.09 | .137 | 50.5% | .382 | 34/82 |
+| V25 distribution | **26.00** | 33.29 | .133 | **67.4%** | **.268** | 29/82 |
+| V26 evolving | 26.44 | 33.09 | .134 | 50.4% | .381 | 35/82 |
+| V26 observed | 26.57 | 33.30 | .135 | 50.5% | .382 | 34/82 |
+
+V25 won 44 of the 64 endpoint comparisons against V10, a difference of −1.49 [−2.61, −0.35]. Against the stronger plain continuation the difference was −0.19 [−0.42, +0.03]. Most of the advantage over V10 comes from V20's dynamics. The added objective's largest contribution is perceptual quality. It improves feature statistics without needing an extra network at inference. Some large movements still produce repeated patterns, especially on walls. The feature objective trains on regional texture and can reward plausible features in the wrong location.
+
+V26 failed its screen. On turns, observed memory raised error from 36.62 to 36.70 and recovered one fewer paired reversal. On other windows it raised error from 22.46 to 22.60. The intervention did not establish that access to the latest observed features is what was missing.
+
+### Reserved 512-window results
+
+| Model | Short MAE | Medium MAE | Long MAE | Turn MAE | Balanced MAE ↓ | Endpoint LPIPS ↓ | Alignment ↑ | Endpoint edges ↑ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| V10 | 12.88 | 23.32 | 30.95 | 34.51 | 25.42 | **.3181** | .122 | **65.3%** |
+| V20 | 12.85 | 22.65 | 28.42 | 31.92 | 23.96 | .4503 | .138 | 43.6% |
+| V25 plain | 12.66 | 22.30 | 28.13 | 32.06 | 23.79 | .4498 | **.139** | 43.7% |
+| V25 distribution | 12.55 | 22.02 | 27.84 | 32.07 | **23.62** | .3334 | .134 | 56.8% |
+
+The confirmation run checked the locked sample IDs, ticks and disjoint target intervals within each POV. The panel is now scored. Endpoint LPIPS and edges here cover only the final frame. The preceding table averages those metrics across eight frames.
+
+- Against V10, V25 distribution won MAE on 338/512 windows. The mean difference was −1.80 [−2.16, −1.49], a 7.1% reduction. Endpoint LPIPS was **worse** by .0152 [.0113, .0197]. V25 won LPIPS on only 142 windows.
+- Against V25 plain, distribution won MAE on 299/512. The difference was −0.168 [−0.272, −0.063]. Its LPIPS gain was much larger, −.1165 [−.1281, −.1069], about 25.9% better, winning 498/512. Turn MAE was effectively unchanged.
+- This is one validation match, nine rounds and one training seed per comparison. Intervals resample rounds within this match. The result supports V25 as a compact accuracy candidate. Keep V10 as the visual default. V25 missed the visual quality and movement requirements. Before promotion, check new match coverage and reproduce across training seeds. Use an independent action reader and review matched clips for repeated textures and motion errors. Do not tune on this 512-window panel.
+
+### Run the follow-ups
+
+Use the environment above. V25 uses the same frozen ResNet-18 weights as V4 during training. All V24–V26 models are initialized from the 25k V20 direct checkpoint. New checkpoints include its SHA-256 digest. V25's extra training objective costs 372 seconds per 5k updates versus 57 seconds plain. Peak PyTorch training reservation was 2,646 MiB. The deployed V25 model still has 896,764 parameters. It uses no image warp, no renderer or ResNet at inference and no future observation.
+
+```powershell
+& $py layout_diagnostic.py
+& $py experiment_v24.py
+& $py experiment_v25.py
+& $py experiment_v26.py
+& $py compare_screens.py v25-25-5000 distribution --baseline plain
+& $py confirm_v25.py
+& $py verify_iterations.py
+& $py preview_iterations.py --v25 --index 5352
+```
+
+For trained checkpoints add `--evaluate` to each experiment command to avoid retraining. The V25 comparison uses `data/checkpoints/video-v25-distribution-25.pt` with the EMA weights. The preview goes to `data/audit/spatial-dreamer/v25-rollout-5352-17.png`. Checkpoint files, local LPIPS dependencies and images are excluded from Git.

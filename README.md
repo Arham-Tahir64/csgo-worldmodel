@@ -1,6 +1,10 @@
 # CS2 world-model data
 
-**V19–V23 results** are in the [no-warp RTX 4060 experiment report](ITERATIONS.md). V20 direct lowered one-second validation error from 27.49 to 26.34 but lost detail. V22 and V23 added flicker. V10 remains the default for visual previews. Run `preview_iterations.py --index 5352` with the local V10, V20 and V22 checkpoints to compare a rollout.
+**V19-V26 results** are in the [RTX 4060 experiment report](ITERATIONS.md). On 512 reserved validation windows, V25 lowered one-second error from 25.42 to 23.62 compared with V10. V10 had better perceptual distance and remains the default for previews. V25 is the compact no-warp accuracy candidate. Compare them with the local checkpoints using the command below.
+
+```powershell
+.\.vae-venv\Scripts\python.exe preview_iterations.py --v25 --index 5352
+```
 
 See the [plateau analysis and experiment plan](PLATEAU.md) for the controlled V10 comparisons, state reconstruction audit, data coverage, research, and proposed criteria for the next architecture.
 

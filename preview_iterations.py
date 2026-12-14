@@ -14,7 +14,7 @@ from video_v22 import Renderer
 
 
 @torch.inference_mode()
-def preview(index, seed):
+def preview(index, seed, followup=False):
     ds, ids = panel()
     if index not in ids:
         raise ValueError(f"Select one of the screen indices {ids}")
@@ -26,22 +26,37 @@ def preview(index, seed):
     path = checkpoint("direct", 20)
     world = ContinuousWorld().cuda().eval()
     world.load_state_dict(torch.load(path, weights_only=True, map_location="cpu")["ema"])
-    renderer = Renderer(True).cuda().eval()
-    saved = torch.load(checkpoint("diffusion", 20, 22), weights_only=True, map_location="cpu")
-    assert saved["parent"] == digest(path)
-    renderer.load_state_dict(saved["ema"])
+    if followup:
+        variants = {}
+        for arm in ("plain", "distribution"):
+            saved = torch.load(checkpoint(arm, 25, 25), weights_only=True, map_location="cpu")
+            assert saved["parent"] == digest(path)
+            variants[arm] = ContinuousWorld().cuda().eval()
+            variants[arm].load_state_dict(saved["ema"])
+    else:
+        renderer = Renderer(True).cuda().eval()
+        saved = torch.load(checkpoint("diffusion", 20, 22), weights_only=True, map_location="cpu")
+        assert saved["parent"] == digest(path)
+        renderer.load_state_dict(saved["ema"])
     gen = torch.Generator(device="cuda").manual_seed(seed)
     noise = torch.randn(8, 4, 16, 28, device="cuda", generator=gen)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         original = baseline.sample(past, noise, .75).reshape_as(noise)
-        prepared = renderer.prepare(world, x)
-        direct = prepared[0][0]
-        residual = renderer.sample(prepared, noise)[0]
+        if followup:
+            direct = world(**x)[0]
+            left, right = [net(**x)[0] for net in variants.values()]
+            titles = ["V25 plain", "V25 distribution"]
+        else:
+            prepared = renderer.prepare(world, x)
+            direct = prepared[0][0]
+            residual = renderer.sample(prepared, noise)[0]
+            left, right = direct+.65*residual, direct+residual
+            titles = ["V22 65%", "V22 full"]
     target = batch["target"][0].cuda().float()
     rows = [torch.stack([x["context"][0, -1].float(), original[t], direct[t],
-                         direct[t]+.65*residual[t], direct[t]+residual[t], target[t]]) for t in (0, 1, 3, 7)]
-    name = f"rollout-{index}-{seed}.png"
-    draw_grid(load_vae(), rows, ["Observed", "V10", "V20 direct", "V22 65%", "V22 full", "Target"],
+                         left[t], right[t], target[t]]) for t in (0, 1, 3, 7)]
+    name = ("v25-" if followup else "")+f"rollout-{index}-{seed}.png"
+    draw_grid(load_vae(), rows, ["Observed", "V10", "V20 direct", *titles, "Target"],
               name, [f"Validation {index}   +{ms} ms" for ms in (125, 250, 500, 1000)])
     print(OUT/name)
 
@@ -50,5 +65,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=int, default=5352)
     parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--v25", action="store_true")
     args = parser.parse_args()
-    preview(args.index, args.seed)
+    preview(args.index, args.seed, args.v25)
