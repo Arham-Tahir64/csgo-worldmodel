@@ -1,5 +1,7 @@
 # CS2 world-model data
 
+**V19–V23 results** are in the [no-warp RTX 4060 experiment report](ITERATIONS.md). V20 direct lowered one-second validation error from 27.49 to 26.34 but lost detail. V22 and V23 added flicker. V10 remains the default for visual previews. Run `preview_iterations.py --index 5352` with the local V10, V20 and V22 checkpoints to compare a rollout.
+
 See the [plateau analysis and experiment plan](PLATEAU.md) for the controlled V10 comparisons, state reconstruction audit, data coverage, research, and proposed criteria for the next architecture.
 
 **Selected checkpoint** — V10 after 25,000 updates on top of V9. V17 had the lowest mean pixel error in this round but generated less motion and weaker edges. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V18 comparison, limitations and commands, and the [research review](RESEARCH.md) for the decoder and evaluation decisions. Model weights, cached data and generated previews stay in the ignored `data/` directory.
