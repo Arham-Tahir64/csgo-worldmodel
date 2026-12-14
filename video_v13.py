@@ -4,6 +4,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from video_v4 import HORIZON
+from video_v5 import smooth
 from video_v8 import VideoV8
 
 
@@ -82,12 +83,48 @@ DYNAMICS = {"video_v13": Dynamics, "video_v14": TravelDynamics, "video_v15": Ban
             "video_v16": TravelDynamics}
 
 
+class FilterBlend(nn.Module):
+    """Combine V15's diffusion and filtered forecast at their original locations."""
+    def __init__(self):
+        super().__init__()
+        self.net = nn.Sequential(nn.Conv2d(24, 48, 3, padding=1), nn.SiLU(),
+                                 nn.Conv2d(48, 48, 3, padding=1), nn.SiLU(),
+                                 nn.Conv2d(48, 2, 1))
+
+    def forward(self, source, filtered, last, velocity, delta):
+        previous = torch.cat((last[:, None], filtered[:, :-1]), 1)
+        controls = torch.cat((velocity, velocity.cumsum(1)/HORIZON, delta/30), -1)
+        fields = controls[..., None, None].expand(-1, -1, -1, *source.shape[-2:])
+        x = torch.cat((source, filtered, previous, last[:, None].expand_as(source), fields), 2)
+        weights = self.net(x.flatten(0, 1)).float().sigmoid().unflatten(0, source.shape[:2])
+        layout, detail = weights.chunk(2, 2)
+        diff = source-filtered
+        low = smooth(diff)
+        return filtered + layout*low + detail*(diff-low)
+
+    def objective(self, pred, b):
+        truth = b["target"]
+        err = pred-truth
+        change = F.pad(err, (0, 0, 0, 0, 0, 0, 1, 0)).diff(dim=1)
+        def energy(x):
+            return (F.avg_pool2d(x.flatten(0, 1).square(), 4)+1e-6).sqrt()
+        return (err.abs().mean() + .45*change.abs().mean()
+                + .6*F.l1_loss(energy(pred-smooth(pred)), energy(truth-smooth(truth)))
+                + .4*F.avg_pool2d(err.flatten(0, 1), 3, 1).abs().mean())
+
+
 class RecurrentVideo(VideoV8):
     def __init__(self, saved):
         super().__init__(saved["v10"])
         self.requires_grad_(False)
-        self.dynamics = DYNAMICS[saved["model_kind"]]().cuda()
-        self.dynamics.load_state_dict(saved["ema"])
+        if saved["model_kind"] == "video_v17":
+            self.dynamics = BandDynamics().cuda().requires_grad_(False)
+            self.dynamics.load_state_dict(saved["v15_ema"])
+            self.blend = FilterBlend().cuda()
+            self.blend.load_state_dict(saved["ema"])
+        else:
+            self.dynamics = DYNAMICS[saved["model_kind"]]().cuda()
+            self.dynamics.load_state_dict(saved["ema"])
 
     @torch.no_grad()
     def baseline_v10(self, batch, noise, strength):
@@ -113,4 +150,7 @@ class RecurrentVideo(VideoV8):
 
     @torch.no_grad()
     def sample(self, batch, noise, strength=.75):
-        return self.forecast(batch, noise, strength, transition=self.recurrent_base)[0].flatten(0, 1)
+        filtered, inputs, velocity = self.forecast(batch, noise, strength, transition=self.recurrent_base)
+        if hasattr(self, "blend"):
+            filtered = self.blend(inputs[0], filtered, inputs[2][:, 0], velocity, inputs[3][:, -HORIZON:])
+        return filtered.flatten(0, 1)

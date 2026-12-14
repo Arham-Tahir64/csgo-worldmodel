@@ -9,9 +9,10 @@ from torch.utils.data import default_collate
 
 from cache_v4 import digest
 from cache_v13 import BASE, ROLLOUTS
+from cache_v17 import BASE as V15, PAIRS
 from cs2_data import CS2Windows, ROOT
 from video_v4 import HISTORY, HORIZON
-from video_v13 import DYNAMICS, RecurrentVideo
+from video_v13 import DYNAMICS, FilterBlend, RecurrentVideo
 
 
 def train(args):
@@ -21,15 +22,21 @@ def train(args):
     torch.manual_seed(131)
     rng = torch.Generator().manual_seed(131)
     saved = torch.load(path if args.resume else args.base, map_location="cpu", weights_only=True)
-    if saved["model_kind"] != (args.kind if args.resume else "video_v10"):
+    blend = args.version == 17
+    source_kind = "video_v15" if blend else "video_v10"
+    if saved["model_kind"] != (args.kind if args.resume else source_kind):
         raise ValueError("Unexpected checkpoint version")
-    sha = saved["v10_hash"] if args.resume else digest(args.base)
+    sha = saved["v10_hash"] if args.resume or blend else digest(args.base)
+    extra_state = {}
+    if blend:
+        extra_state = dict(v15_hash=saved["v15_hash"] if args.resume else digest(args.base),
+                           v15_ema=saved["v15_ema"] if args.resume else saved["ema"])
     cache = torch.load(args.cache, mmap=True, map_location="cpu", weights_only=True)
-    if cache["sha"] != sha or (args.resume and not torch.equal(saved["indices"], cache["indices"])):
-        raise ValueError("Mismatched V10 cache or training indices")
-    parent = saved["v10"] if args.resume else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
+    if cache["sha"] != extra_state.get("v15_hash", sha) or (args.resume and not torch.equal(saved["indices"], cache["indices"])):
+        raise ValueError("Mismatched forecast cache or training indices")
+    parent = saved["v10"] if args.resume or blend else {k: saved[k] for k in ("model_kind", "step", "v7", "ema")}
     data = {k: x.cuda() for k, x in cache["tensors"].items()}
-    net = DYNAMICS[args.kind]().cuda()
+    net = FilterBlend().cuda() if blend else DYNAMICS[args.kind]().cuda()
     coupled = args.version == 16
     if coupled:
         source = saved if args.resume else torch.load(args.init, map_location="cpu", weights_only=True)
@@ -115,16 +122,16 @@ def train(args):
             torch.save(dict(model_kind=args.kind, step=step, v10=parent, v10_hash=sha, probe=saved["probe"],
                             indices=cache["indices"], model=net.state_dict(), ema=ema.state_dict(),
                             optimizer=opt.state_dict(), sampler=rng.get_state(),
-                            noise_rng=noise_rng.get_state() if coupled else None), tmp)
+                            noise_rng=noise_rng.get_state() if coupled else None, **extra_state), tmp)
             tmp.replace(path)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, default=BASE)
+    parser.add_argument("--base", type=Path)
     parser.add_argument("--init", type=Path, default=ROOT / "checkpoints/video-v14.pt")
-    parser.add_argument("--cache", type=Path, default=ROLLOUTS)
-    parser.add_argument("--version", type=int, default=13, choices=[int(k[7:]) for k in DYNAMICS])
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--version", type=int, default=13, choices=[13, 14, 15, 16, 17])
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--steps", type=int, default=25000)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -134,5 +141,7 @@ if __name__ == "__main__":
     if min(args.batch_size, args.steps) < 1:
         parser.error("Batch size and steps must be positive")
     args.kind = f"video_v{args.version}"
+    args.base = args.base or (V15 if args.version == 17 else BASE)
+    args.cache = args.cache or (PAIRS if args.version == 17 else ROLLOUTS)
     args.checkpoint = args.checkpoint or ROOT / f"checkpoints/video-v{args.version}.pt"
     train(args)

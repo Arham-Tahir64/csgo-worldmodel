@@ -1,6 +1,6 @@
 # CS2 world-model data
 
-**Selected checkpoint** — V10 after 25,000 updates on top of V9. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V12 comparison, selection criteria, limitations and reproduction commands. Model weights, cached data and generated previews stay in the ignored `data/` directory.
+**Selected checkpoint** — V10 after 25,000 updates on top of V9. V13–V16 improved predictions before diffusion but did not improve mean one-second validation accuracy after decoding. See the [RTX 4060 experiment report](EXPERIMENTS.md) for the V3–V16 comparison, limitations and reproduction commands. Model weights, cached data and generated previews stay in the ignored `data/` directory.
 
 ```powershell
 .\.vae-venv\Scripts\python preview.py --checkpoint data/checkpoints/video-v10.pt --strength 0.75 --seed 17
@@ -280,6 +280,19 @@ Use `train_v13.py --version 15 --steps 25000` with the V13 cache. Repeat the che
 V15 reduced the one-second validation gap to 0.03 pixels, while V14 retained stronger edge alignment. V16 starts from V14's moving average and trains for an additional 25,000 updates at 5e-5. Every eighth step, it also backpropagates through the first frozen diffusion step at noise level 5 and strength 0.75 using the same training windows and fresh noise. The extra loss measures latent, local layout, time difference and endpoint errors. The displayed mean training loss tracks the recurrent objective only. Sampling still uses all eight denoising steps.
 
 Use `train_v13.py --version 16 --steps 25000`, then repeat the V13 checks and evaluations on `data/checkpoints/video-v16.pt`. V16 requires the V14 checkpoint at initialization and the original training windows throughout. It can resume with `--version 16 --resume`. The image generator and movement predictor stay frozen.
+
+### Stage diagnostics and V17
+
+Run `audit_stages.py --seed 17` and `audit_stages.py --seed 42` to measure decoded validation error after each V15 stage alongside V10. The separate oracle rows deliberately inject the true 8×14 layout at evaluation time to test how the sampler responds. Those rows are diagnostic only and never enter training or ordinary forecast metrics.
+
+V17 learns separate weights for scene layout and local detail from paired V15 forecasts before and after filtering. The recurrent model and diffusion sampler stay frozen. The cache draws 2,048 windows per group from the V13 training data.
+
+```powershell
+.\.vae-venv\Scripts\python cache_v17.py
+.\.vae-venv\Scripts\python train_v13.py --version 17 --steps 25000
+```
+
+Use the V13 validation and preview commands with `data/checkpoints/video-v17.pt`. Run `compare_video.py video-v15 video-v17` and `preview_recurrent.py 15 17` for a matched comparison with V10.
 
 ### Dataset sizes
 

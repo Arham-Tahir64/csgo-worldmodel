@@ -1,5 +1,6 @@
 """GPU smoke checks for the cached video checkpoint and validation data."""
 import argparse
+from contextlib import ExitStack
 from pathlib import Path
 
 import torch
@@ -94,7 +95,12 @@ def check_video(path=ROOT / "checkpoints/video.pt"):
                 assert not any(p.requires_grad for p in model.denoiser.parameters())
                 def disable_transition(_, args, output):
                     return args[1]
-                with model.dynamics.register_forward_hook(disable_transition):
+                with ExitStack() as hooks:
+                    if hasattr(model, "blend"):
+                        assert not any(p.requires_grad for p in model.dynamics.parameters())
+                        hooks.enter_context(model.blend.register_forward_hook(lambda _, args, output: args[1]))
+                        assert (model.sample(inputs, noise)-original).abs().mean() > 1e-7
+                    hooks.enter_context(model.dynamics.register_forward_hook(disable_transition))
                     torch.testing.assert_close(model.sample(inputs, noise), parent)
                 def zero_velocity(_, args):
                     return (*args[:2], torch.zeros_like(args[2]), *args[3:])

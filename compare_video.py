@@ -1,7 +1,7 @@
 """Summarize paired video and turn evaluations without running another GPU job."""
 import argparse
 import json
-from statistics import mean
+from statistics import mean, median
 
 from cs2_data import ROOT
 
@@ -15,10 +15,11 @@ def summarize(path, step, seeds, strength, split):
         rows.append(json.loads((out / f"{name}.json").read_text()))
         turns.append(json.loads((out / f"{name}-turns.json").read_text()))
     indices = [r["index"] for r in rows[0]["rows"]]
-    for run, turn in zip(rows, turns):
+    for seed, run, turn in zip(seeds, rows, turns):
         if [r["index"] for r in run["rows"]] != indices or run["video"] != rows[0]["video"]:
             raise ValueError("Mixed evaluation windows or models")
-        if run["seed"] != turn["seed"] or run["step"] != turn["step"]:
+        if any(r["seed"] != seed or r["step"] != step or r.get("split", "val") != split
+               or r["strength"] != strength for r in (run, turn)):
             raise ValueError("Mismatched image and direction runs")
     print(f"{path} | {split} | {step} updates | seeds {seeds} | strength {strength:g}")
     print(f"Image windows {len(indices)}, turn windows {turns[0]['windows']}")
@@ -34,6 +35,9 @@ def summarize(path, step, seeds, strength, split):
         print(f"{label:<16} {metric('mae'):6.2f} {metric('last'):6.2f} {metric('delta_mae'):6.2f} "
               f"{metric('change'):7.2f} {metric('relative_edge'):7.1%} {metric('gradient_cosine'):6.3f} "
               f"{metric('peak_recorded'):6.2f} {rate('recorded'):7.1%} {rate('both'):7.1%}")
+        if "video_coarse" in rows[0]["metrics"]:
+            print(f"  Latent MAE before diffusion {metric('coarse'):.4f}, "
+                  f"at one second {metric('coarse_last'):.4f}")
     print(f"True change {rows[0]['metrics']['true_change']:.2f}, "
           f"peak turns {rows[0]['turns']}, individual large turns {yaw[0]['count']}")
     if "video_position_error" in rows[0]["metrics"]:
@@ -41,16 +45,20 @@ def summarize(path, step, seeds, strength, split):
         print(f"Mean endpoint error {endpoint:.2f}, "
               f"stationary baseline {rows[0]['metrics']['true_distance']:.2f}")
     if "video_coarse" in rows[0]["metrics"]:
-        for key in ("baseline", "video"):
-            print(f"{rows[0][key]} latent MAE before diffusion {metric('coarse'):.4f}, "
-                  f"at one second {metric('coarse_last'):.4f}")
+        for key in ("mae", "last"):
+            differences = [mean(w[f"video_{key}"] - w[f"baseline_{key}"] for w in pair)
+                           for pair in zip(*(r["rows"] for r in rows))]
+            print(f"Paired {key} wins {sum(d < 0 for d in differences)}/{len(indices)}, "
+                  f"median error difference {median(differences):+.3f}, "
+                  f"range [{min(differences):+.3f}, {max(differences):+.3f}]")
         for low, high in ((0, 15), (15, 100), (100, float("inf"))):
             pairs = [pair for pair in zip(*(r["rows"] for r in rows))
                      if low <= pair[0]["true_distance"] < high]
             if pairs:
                 base, full = ([mean(w[k] for w in pair) for pair in pairs]
                               for k in ("baseline_last", "video_last"))
-                print(f"{low} to <{high} units at 1 s: {mean(base):.3f} -> {mean(full):.3f}, "
+                label = f"{low}+" if low == 100 else f"{low} to <{high}"
+                print(f"{label} units at 1 s: {mean(base):.3f} -> {mean(full):.3f}, "
                       f"wins {sum(a < b for a, b in zip(full, base))}/{len(full)}")
     if "zero_xyz_last" in rows[0]["rows"][0]:
         print("One-second pixel MAE by recorded distance (lower is better)")
