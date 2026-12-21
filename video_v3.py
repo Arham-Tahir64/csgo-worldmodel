@@ -104,8 +104,42 @@ class VideoV3(VideoModel):
         return super().loss(batch, probe) + .5 * self.contrast(batch)
 
 
+MOTION_VIDEO = ("video_v8", "video_v9", "video_v10", "video_v11", "video_v12")
+RECURRENT_VIDEO = ("video_v13", "video_v14", "video_v15", "video_v16", "video_v17", "video_v18")
+LONG_VIDEO = ("video_v4", "video_v5", "video_v6", "video_v7", *MOTION_VIDEO, *RECURRENT_VIDEO)
+VIDEO_KINDS = ("video", "video_v3", *LONG_VIDEO)
+
+
+def evaluation_window(data, index, saved):
+    """Keep target ticks fixed. Only prepend contiguous observations from this round."""
+    if saved["model_kind"] in LONG_VIDEO:
+        from video_v4 import HISTORY
+        long = data.window(index, extra_context=HISTORY-data.context)
+        if len(long["context"]) == HISTORY:
+            return long
+    return data.window(index, extra_context=8-data.context)
+
+
 def video_comparison(saved):
     """Return the evaluated model and its exact parent sampler at the original precision."""
+    if saved["model_kind"] in RECURRENT_VIDEO:
+        from video_v13 import RecurrentVideo
+        model = RecurrentVideo(saved).eval()
+        return model, model.baseline_v10, f"V10 step {saved['v10']['step']}", saved["model_kind"][6:].upper()
+    if saved["model_kind"] in MOTION_VIDEO:
+        from video_v8 import VideoV8
+        from video_v11 import VideoV11
+        base = saved.get("v10", saved)
+        model = (VideoV11(saved) if "v10" in saved else VideoV8(saved)).eval()
+        return model, model.compare_parent, f"V7 step {base['v7']['step']}", saved["model_kind"][6:].upper()
+    if saved["model_kind"] in LONG_VIDEO[1:]:
+        from video_v5 import VideoV5
+        model = VideoV5(saved).eval()
+        return model, model.baseline, f"V3 step {saved['v4']['parent']['step']}", saved["model_kind"][-2:].upper()
+    if saved["model_kind"] == "video_v4":
+        from video_v4 import VideoV4
+        model = VideoV4(saved).eval()
+        return model, model.baseline, f"V3 step {saved['parent']['step']}", "V4"
     if saved["model_kind"] == "video_v3":
         parent = VideoModel(saved["parent"]).eval()
 
